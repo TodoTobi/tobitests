@@ -20,8 +20,13 @@ const targetUrl = (process.env.TARGET_URL || process.env.BASE_URL || stateUrl ||
 const isTobitestsDefault = (projectSlug === 'tobitests' || projectSlug === 'tobi') && targetUrl === defaultUrl;
 
 const testMatch = (projectSlug === 'tobitests' || projectSlug === 'tobi')
-  ? ['tobitests-*.spec.ts']
-  : [`${projectSlug}*.spec.ts`, `custom-${projectSlug}*.spec.ts`];
+  ? ['tobitests.spec.ts', 'tobitests-*.spec.ts', 'tobi.spec.ts', 'tobi-*.spec.ts']
+  : [
+      `${projectSlug}.spec.ts`,
+      `${projectSlug}-*.spec.ts`,
+      `custom-${projectSlug}.spec.ts`,
+      `custom-${projectSlug}-*.spec.ts`,
+    ];
 
 export default defineConfig({
   testDir: './specs',
