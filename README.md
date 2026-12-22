@@ -194,7 +194,7 @@ See **[`docs/MCP_SETUP.md`](docs/MCP_SETUP.md)** for full instructions. Add `@pl
   "mcpServers": {
     "playwright": {
       "command": "npx",
-      "args": ["@playwright/mcp@latest"]
+      "args": ["-y", "@playwright/mcp@latest"]
     },
     "chrome-devtools": {
       "command": "npx",
@@ -231,7 +231,7 @@ tobitests/
 │   ├── tobitests-self-audit/       # Self-audit evidence scripts & reference PRD
 │   └── vetconnect/                 # Sanitized Huellicam (VetConnect) demo workspace (9 tests, 3 Gherkin bugs)
 ├── web/                            # React + TypeScript + Vite Visual Observability App
-│   ├── public/data/                # Live state JSONs, projects.json & Shared Blackboard (antigravity-live.json)
+│   ├── public/data/                # Live state JSONs & Shared Blackboard (antigravity-live.json)
 │   ├── public/evidence/            # Captured .webm videos & .png screenshots
 │   └── src/components/             # JourneyCanvas.tsx, OfficeScene.tsx, TestDetailModal.tsx
 ├── AGENTS.md                       # Agent topology, CLI commands & Shared Blackboard manifest
@@ -242,6 +242,43 @@ tobitests/
 ├── opencode.json                   # OpenCode CLI co-orchestration configuration
 └── package.json                    # Root CLI ("audit:init", "audit:run", "dev:all", "verify") & Playwright scripts
 ```
+
+---
+
+## Local Interface & Invariants
+- `[playwright.config.ts:projectSlug]`: Reads `process.env.TOBI_PROJECT` (default `'tobitests'`) and loads `project.url` from `./web/public/data/${projectSlug}-state.json` when present (normalizing `[::1]` to `localhost`).
+- `[playwright.config.ts:targetUrl]`: Resolves `process.env.TARGET_URL || process.env.BASE_URL || stateUrl || 'http://localhost:5180'` (normalizing `[::1]` to `localhost`).
+- `[playwright.config.ts:testMatch]`: Selects `['tobitests.spec.ts', 'tobitests-*.spec.ts', 'tobi.spec.ts', 'tobi-*.spec.ts']` when `projectSlug` is `'tobitests'` or `'tobi'`, otherwise delimiter-bounded `[`${projectSlug}.spec.ts`, `${projectSlug}-*.spec.ts`, `custom-${projectSlug}.spec.ts`, `custom-${projectSlug}-*.spec.ts`]`.
+- `[playwright.config.ts:default]`: Configures `testDir: './specs'`, `timeout: 45000`, `fullyParallel: false`, `forbidOnly: !!process.env.CI`, `retries: process.env.CI ? 2 : 0`, `workers: 1`, single `chromium` project (`Desktop Chrome`), `trace: 'retain-on-failure'`, `screenshot: 'on'`, `video: { mode: 'on', size: { width: 1280, height: 720 } }`, fake media stream Chromium flags, and reporters `list`, `html` (`open: 'never'`), `json` (`test-results/report.json`), and `./reporters/tobi-steps-reporter.ts`.
+- `[playwright.config.ts:webServer]`: Enabled only when `isTobitestsDefault` is true (`projectSlug` is `'tobitests'` or `'tobi'` and `targetUrl === 'http://localhost:5180'`); starts `npm run dev --prefix web` with `TOBI_NO_STATE_WRITE: '1'`, `reuseExistingServer: !process.env.CI`, and `timeout: 60000`.
+- Side effects: Reads `./web/public/data/${projectSlug}-state.json` at config load time, registers Playwright reporters that write `test-results/report.json` and `test-results/tobi-steps.json`, and may spawn the `web/` Vite dev server.
+
+## Subdirectories & System Boundaries
+- Reporters: [./reporters/README.md](./reporters/README.md) - Custom Playwright step reporter (`tobi-steps-reporter.ts`) writing filtered step-level execution telemetry to `<cwd>/test-results/tobi-steps.json`.
+- Scripts: [./scripts/README.md](./scripts/README.md) - Repository-agnostic Python CLI (`tobitests_cli.py`), report/telemetry ingestor and self-healer (`ingest_playwright_results.py`), native JSON-RPC 2.0 MCP stdio server (`tobitests_mcp.py`), deep audit runner (`run_deep_audit.py`), and spec-to-state synchronizer (`sync_specs.py`).
+- Specs: [./specs/README.md](./specs/README.md) - Intermediate blueprint indexing the shared Playwright auto-fixture contract under `./specs/fixtures/README.md` (`tobi.ts`); direct `*.spec.ts` files are excluded as test files.
+- Web: [./web/README.md](./web/README.md) - Vite 8 + React 19 + Tailwind CSS v4 dashboard package with embedded `tobiTestsBridgePlugin` API/SSE middleware (`vite.config.ts`), application shell (`./web/src/README.md`), interactive studios (`./web/src/components/README.md`), and centralized state/orchestration hook (`./web/src/hooks/README.md`).
+- Workspaces: [./workspaces/README.md](./workspaces/README.md) - Intermediate blueprint indexing the code-bearing self-audit workspace (`./workspaces/tobitests-self-audit/README.md`) and its Python evidence/state scripts (`./workspaces/tobitests-self-audit/scripts/README.md`).
+
+## Global Invariants
+- **Shared Blackboard Protocol**: `scripts/tobitests_cli.py`, `scripts/ingest_playwright_results.py`, and `web/vite.config.ts` synchronize multi-agent state through `web/public/data/antigravity-live.json` (`history` capped at 12 entries, `ttlSeconds: 300`, `.lock`-file guarded read-modify-write in Python).
+- **Non-Destructive Test Mode (`TOBI_NO_STATE_WRITE`)**: `playwright.config.ts` starts the Vite dev server with `TOBI_NO_STATE_WRITE: '1'` for default `tobitests`/`tobi` runs; `web/vite.config.ts` intercepts state/data mutations in an in-memory overlay instead of modifying disk.
+- **Protected Demo Workspaces & State Guards**: `scripts/tobitests_cli.py` (`generate_workspace_artifacts`) and `web/vite.config.ts` (`POST /api/project/delete`) protect all 5 demo slugs (`tobitests`, `tobi`, `vetconnect`, `vetconnect-demo`, `tobitests-self-audit`), returning HTTP `403` on protected delete and HTTP `400` on missing/invalid raw input.
+- **Single-Flight Audit Execution & Strict L1 Policy**: `web/vite.config.ts` enforces single-flight `POST /api/audit/trigger` via `auditInProgress` (HTTP `202` when busy); `specs/fixtures/tobi.ts` enforces strict Layer 1 teardown failure on `pageerror` or same-origin HTTP `>= 500` responses unless `TOBI_STRICT_L1=0` or `allowPageErrors()` is called.
+- **Atomic JSON Writes & Bounded Telemetry**: `scripts/` and `web/vite.config.ts` persist JSON via temp-file write + rename/replace; `liveRun.telemetryLogs` caps at 200 newest entries, telemetry traces in `ingest_playwright_results.py` cap at 50 entries, `runs` retains at most 5 entries, and `agent-digest.json` v2.0.0 caps `actionableBugs` at 10 and `untestedRoutes` at 15 (≤ 8 KB worst case).
+
+## Global Side Effects
+- **Local Filesystem**: Reads/writes canonical runtime state JSON under `web/public/data/` (`tobitests-state.json` for `tobi`/`tobitests`; `web/src/data/tobi-state.json` stays frozen as static offline fallback), generated specs under `specs/`, workspace artifacts (`prd-ground-truth.json`, `test-matrix.json`, `agent-digest.json`, `deep-audit-telemetry.json`) under `workspaces/<slug>/`, and Playwright evidence (`.png`, `.webm`, `.md`, `report.json`, `tobi-steps.json`, `tobi-telemetry.jsonl`) under `test-results/` and `web/public/evidence/`.
+- **Subprocesses & Browser Automation**: Spawns Playwright Chromium instances, `npx playwright test`, `git rev-parse`, and Python orchestration scripts (`tobitests_cli.py`, `ingest_playwright_results.py`, `tobitests_mcp.py`).
+- **Network & Local Dev Server**: Opens localhost TCP probes (`127.0.0.1` / `::1`), performs HTTP preflight checks, serves REST/SSE endpoints from `web/vite.config.ts` (default port `5180`), and reads `~/.gemini/antigravity/brain/**/transcript.jsonl` (sanitizing absolute paths and UUIDs) for live agent telemetry.
+- **Browser Storage & Clipboard**: Client code reads/writes `localStorage` keys (`tobitests_*`, `tobi.sidebar.compact`, `__lockMock`), writes to `navigator.clipboard`, triggers `.md` downloads via `Blob` URLs, and updates `?view=` via `window.history.replaceState`.
+
+## System Verification
+- Run full suite: `npm run verify` (`python -m pytest -q && npm run test:web && npm run typecheck:web && npm run build:web && npx playwright test`)
+- Python backend tests: `python -m pytest -q`
+- Web unit & bridge security tests: `npm run test:web`
+- Web typecheck & build: `npm run typecheck --prefix web && npm run build --prefix web`
+- Playwright E2E suite: `npx playwright test`
 
 ---
 

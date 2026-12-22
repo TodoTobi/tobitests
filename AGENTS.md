@@ -65,9 +65,9 @@ All project-specific artifacts live under `workspaces/<project-slug>/`, keeping 
 
 | Script / Command | Role in Pipeline | Usage Example |
 | :--- | :--- | :--- |
-| `npm run audit:init` (`scripts/tobitests_cli.py`) | **Steps 1–4**: White-box codebase discovery, route extraction, `prd-ground-truth.json` & `test-matrix.json` generation, and `projects.json` registration | `npm run audit:init -- --project my-app --repo ../my-app --url http://localhost:3000` |
+| `npm run audit:init` (`scripts/tobitests_cli.py`) | **Steps 1–4**: White-box codebase discovery, route extraction, and `prd-ground-truth.json` / `test-matrix.json` / `agent-digest.json` generation | `npm run audit:init -- --project my-app --repo ../my-app --url http://localhost:3000` |
 | `scripts/tobitests_cli.py` *(Agent Orchestration)* | **BYOA Controls**: Configure Primary Lead (`--primary`), Secondary Runner (`--secondary`), Solo Mode (`--mode single`), or Swap Roles (`--swap-agents`) | `python scripts/tobitests_cli.py --primary claude-code --secondary opencode --swap-agents` |
 | `npm run audit:run` (`scripts/ingest_playwright_results.py`) | **Steps 6–7**: Executes Playwright (`test-results/report.json`) and automatically updates `web/public/data/<project>-state.json` & `antigravity-live.json` | `npm run audit:run -- --project tobitests --run-playwright` |
 | `scripts/run_deep_audit.py` | **Steps 4–7**: Deep multi-oracle audit runner and evidence synthesizer | `python scripts/run_deep_audit.py --project vetconnect --url http://localhost:5173` |
-| `npm run dev:all` (`scripts/sync_specs.py --watch`) | **Live UI & Spec Watcher**: Runs the Vite React dashboard concurrently with real-time `.spec.ts` synchronization | `npm run dev:all` |
+| `npm run dev:all` | **Dashboard Dev Server**: Starts the Vite React observability dashboard (`npm run dev --prefix web`); run `npm run sync:watch` separately for continuous `.spec.ts` synchronization | `npm run dev:all` |
 
