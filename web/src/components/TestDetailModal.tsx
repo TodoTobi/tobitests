@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { inferFailureCategory, inferHealingCandidate, type AuditScope } from "../hooks/useTobiState";
 
 export interface TestStep {
@@ -56,9 +56,10 @@ interface TestDetailModalProps {
   auditScope?: AuditScope;
   runs?: any[];
   projectUrl?: string;
+  projectSlug?: string;
 }
 
-export function TestDetailModal({ test, onClose, onRunTest, onCreateBug, onTriggerSelfHeal, bugs, auditScope, runs = [], projectUrl }: TestDetailModalProps) {
+export function TestDetailModal({ test, onClose, onRunTest, onCreateBug, onTriggerSelfHeal, bugs, auditScope, runs = [], projectUrl, projectSlug }: TestDetailModalProps) {
   const [activeTab, setActiveTab] = useState<"preview" | "code" | "log" | "history">("preview");
   const [diagTab, setDiagTab] = useState<"error" | "cause" | "fix" | "heal">("error");
   const [copiedMcp, setCopiedMcp] = useState(false);
@@ -66,9 +67,40 @@ export function TestDetailModal({ test, onClose, onRunTest, onCreateBug, onTrigg
   const [isPlaying, setIsPlaying] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"screenshot" | "video" | "http">("screenshot");
   const [priority, setPriority] = useState<"Alta" | "Media" | "Baja">("Media");
   const [currentTest, setCurrentTest] = useState<TestCaseItem | null>(test);
+  const timersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const id of timersRef.current) {
+        clearTimeout(id);
+      }
+      timersRef.current = [];
+    };
+  }, []);
+
+  const scheduleTimeout = (fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      timersRef.current = timersRef.current.filter((t) => t !== id);
+      fn();
+    }, ms);
+    timersRef.current.push(id);
+  };
+
+  const writeClipboard = (text: string, onSuccess: () => void) => {
+    const writer = navigator.clipboard?.writeText;
+    if (typeof writer !== "function") {
+      setCopyError("Clipboard API unavailable");
+      return;
+    }
+    setCopyError(null);
+    Promise.resolve(writer.call(navigator.clipboard, text))
+      .then(onSuccess)
+      .catch(() => setCopyError("Failed to copy to clipboard"));
+  };
 
   useEffect(() => {
     setCurrentTest(test);
@@ -143,10 +175,14 @@ export function TestDetailModal({ test, onClose, onRunTest, onCreateBug, onTrigg
     : null;
 
   const handleCopyMcpCommand = () => {
-    const cmd = `python scripts/tobitests_mcp.py --call-tool tobitests_heal_selectors --args '{"project":"${isTobi ? "tobitests" : "vetconnect"}","apply":true}'`;
-    navigator.clipboard?.writeText(cmd);
-    setCopiedMcp(true);
-    setTimeout(() => setCopiedMcp(false), 2000);
+    const fallbackSlug = projectName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+    const resolvedSlug = (projectSlug || fallbackSlug || "tobitests").trim();
+    const argsJson = JSON.stringify({ project: resolvedSlug, apply: true }).replace(/'/g, "'\\''");
+    const cmd = `python scripts/tobitests_mcp.py --call-tool tobitests_heal_selectors --args '${argsJson}'`;
+    writeClipboard(cmd, () => {
+      setCopiedMcp(true);
+      scheduleTimeout(() => setCopiedMcp(false), 2000);
+    });
   };
 
   const historyRuns = (runs || []).filter((r: any) =>
@@ -167,7 +203,7 @@ export function TestDetailModal({ test, onClose, onRunTest, onCreateBug, onTrigg
     if (onRunTest && currentTest) {
       onRunTest(currentTest);
     }
-    setTimeout(() => {
+    scheduleTimeout(() => {
       setIsRunning(false);
     }, 800);
   };
@@ -182,9 +218,10 @@ export function TestDetailModal({ test, onClose, onRunTest, onCreateBug, onTrigg
 - Diagnóstico: ${isFailed ? "Desincronización de estado entre componentes y almacenamiento reactivo." : "Prueba aprobada."}
 Proponé el cambio de código exacto respetando la arquitectura del proyecto.`;
 
-    navigator.clipboard.writeText(promptText);
-    setCopiedPrompt(true);
-    setTimeout(() => setCopiedPrompt(false), 2200);
+    writeClipboard(promptText, () => {
+      setCopiedPrompt(true);
+      scheduleTimeout(() => setCopiedPrompt(false), 2200);
+    });
   };
 
   return (
@@ -197,6 +234,11 @@ Proponé el cambio de código exacto respetando la arquitectura del proyecto.`;
               <span>{currentTest.spec}</span>
               <span className="crumb-sep">/</span>
               <span className="module-badge">{moduleLabel}</span>
+              {copyError && (
+                <span role="alert" style={{ marginLeft: 8, fontSize: 11, color: "var(--danger)" }}>
+                  {copyError}
+                </span>
+              )}
             </div>
             <div className="test-modal-title-row">
               <h2 className="test-modal-title">{currentTest.name}</h2>
@@ -630,7 +672,7 @@ Proponé el cambio de código exacto respetando la arquitectura del proyecto.`;
                       type="button"
                       className="btn-copy-code"
                       onClick={() => {
-                        navigator.clipboard.writeText(`test('${currentTest.name}', async ({ page }) => {\n${steps.map(s => `  // ${s.action}\n  await ${s.target};`).join("\n")}\n});`);
+                        writeClipboard(`test('${currentTest.name}', async ({ page }) => {\n${steps.map(s => `  // ${s.action}\n  await ${s.target};`).join("\n")}\n});`, () => {});
                       }}
                     >
                       Copiar código

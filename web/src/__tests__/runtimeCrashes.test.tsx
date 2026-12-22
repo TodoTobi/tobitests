@@ -1,0 +1,186 @@
+import React from 'react';
+import { fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BugDetailPage, RunDetailPage, SuitesPage } from '../App';
+import { useAgentMotion } from '../components/useAgentMotion';
+import { TestDetailModal } from '../components/TestDetailModal';
+import type { OfficeAgent } from '../hooks/useTobiState';
+
+function makeMinimalTobi(overrides?: Record<string, unknown>) {
+  return {
+    activeProjectId: 'custom-shop',
+    auditScope: 'fullstack',
+    agentDigest: null,
+    downloadMasterBugReport: vi.fn(),
+    copyBddToClipboard: vi.fn(),
+    state: {
+      project: {
+        name: 'Shop App',
+        url: 'http://localhost:3000',
+        repoPath: '.',
+        branch: 'main',
+        environment: 'Local',
+        lastAudit: 'now',
+      },
+      metrics: {
+        passRate: '0%',
+        totalRuns: 0,
+        failedTests: 0,
+        openBugs: 0,
+        avgDuration: '0s',
+        activeRun: '',
+        totalTests: 0,
+      },
+      runs: [],
+      bugs: [],
+      specs: [],
+      suites: [],
+      officeAgents: [],
+      journeyMap: { nodes: [], edges: [] },
+      liveRun: {
+        id: '',
+        suite: '',
+        target: 'http://localhost:3000',
+        status: 'Idle',
+        currentStep: 0,
+        totalSteps: 0,
+        elapsedTime: '0s',
+        steps: [],
+        telemetryLogs: [],
+      },
+    },
+    ...(overrides || {}),
+  } as unknown as Parameters<typeof RunDetailPage>[0]['tobi'];
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('runtime crash regressions', () => {
+  it('RunDetailPage transitions from undefined run to defined run with empty tests without throwing', () => {
+    const navigate = vi.fn();
+    const emptyTobi = makeMinimalTobi();
+    const { rerender } = render(<RunDetailPage navigate={navigate} tobi={emptyTobi} />);
+    expect(screen.getByText('Sin runs registrados')).toBeInTheDocument();
+
+    const withEmptyTestsRun = makeMinimalTobi({
+      state: {
+        ...emptyTobi.state,
+        runs: [
+          {
+            id: '#RUN-EMPTY',
+            suite: 'Empty Suite',
+            branch: 'main',
+            status: 'Completed',
+            total: 0,
+            passed: 0,
+            failed: 0,
+            skipped: 0,
+            duration: '0s',
+            date: '2026-12-22',
+            commit: 'abc',
+            tests: [],
+          },
+        ],
+      },
+    });
+    rerender(<RunDetailPage navigate={navigate} tobi={withEmptyTestsRun} />);
+    expect(screen.getByText('Run #RUN-EMPTY')).toBeInTheDocument();
+  });
+
+  it('SuitesPage renders without throwing when runs is empty', () => {
+    const navigate = vi.fn();
+    const tobi = makeMinimalTobi({
+      state: {
+        ...makeMinimalTobi().state,
+        runs: [],
+        suites: [
+          {
+            name: 'Suite Alpha',
+            specFile: 'alpha.spec.ts',
+            testsCount: 0,
+            passRate: '0%',
+            duration: '0s',
+            status: 'Skipped',
+            description: 'Alpha',
+          },
+        ],
+      },
+    });
+    render(<SuitesPage navigate={navigate} tobi={tobi} />);
+    expect(screen.getByText('Suites')).toBeInTheDocument();
+  });
+
+  it('BugDetailPage renders empty state when bugs is empty', () => {
+    const navigate = vi.fn();
+    render(<BugDetailPage navigate={navigate} tobi={makeMinimalTobi()} />);
+    expect(screen.getByText('Sin bugs registrados')).toBeInTheDocument();
+  });
+
+  it('useAgentMotion handles dynamically added and removed agents without throwing', () => {
+    const baseAgent: OfficeAgent = {
+      id: 'orchestrator',
+      initials: 'OR',
+      name: 'Antigravity',
+      role: 'Lead',
+      employment: 'Desk',
+      status: 'working',
+      activity: 'desk',
+      bubble: 'hi',
+      idleBubble: 'idle',
+      task: 'task',
+      mcp: 'mcp',
+      tone: 'agent',
+      run: '#RUN-1',
+    };
+    const extraAgent: OfficeAgent = { ...baseAgent, id: 'dynamic-agent-2', name: 'Dynamic' };
+
+    const { rerender } = renderHook(
+      ({ list }: { list: OfficeAgent[] }) => useAgentMotion(list, false, false),
+      { initialProps: { list: [baseAgent] } },
+    );
+
+    expect(() => rerender({ list: [baseAgent, extraAgent] })).not.toThrow();
+    expect(() => rerender({ list: [extraAgent] })).not.toThrow();
+    expect(() => rerender({ list: [] })).not.toThrow();
+  });
+
+  it('TestDetailModal copies the active custom projectSlug in the MCP heal command', () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(
+      <TestDetailModal
+        projectSlug="custom-shop"
+        onClose={vi.fn()}
+        test={{
+          name: 'TC-SEL-1: checkout button',
+          spec: 'custom-shop.spec.ts',
+          status: 'Failed',
+          duration: '1.2s',
+          steps: [
+            {
+              step: 1,
+              action: 'Click',
+              target: "page.locator('.old-btn')",
+              status: 'Failed',
+              duration: '1.0s',
+              actual: "TimeoutError: waiting for locator('.old-btn')",
+            },
+          ],
+        }}
+      />,
+    );
+
+    const healTab = screen.getByRole('button', { name: /auto-heal/i });
+    fireEvent.click(healTab);
+    const mcpCopyBtn = screen.getByRole('button', { name: /copiar mcp tobitests_heal_selectors/i });
+    fireEvent.click(mcpCopyBtn);
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText.mock.calls[0][0]).toContain('{"project":"custom-shop","apply":true}');
+  });
+});

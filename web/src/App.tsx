@@ -565,7 +565,11 @@ function Sidebar({ compact, onCompact, onHome, activeView, onNavigate, tobi, onO
                         title="Eliminar proyecto de la lista"
                         onClick={(e) => {
                           e.stopPropagation();
-                          tobi.removeProject(proj.id);
+                          void Promise.resolve(tobi.removeProject(proj.id)).then((res) => {
+                            if (res && !res.ok && res.error) {
+                              window.alert(res.error);
+                            }
+                          });
                         }}
                       >
                         <Icon name="x" size="sm" />
@@ -1025,7 +1029,7 @@ function StepList({ steps }: { steps: StepItem[] }) {
   );
 }
 
-function RunDetailPage({ navigate, tobi, selectedRunId, onInspectTest, onSelectBug }: { navigate: (v: AppView) => void; tobi: Tobi; selectedRunId?: string; onInspectTest?: (test: any) => void; onSelectBug?: (id: string) => void }) {
+export function RunDetailPage({ navigate, tobi, selectedRunId, onInspectTest, onSelectBug }: { navigate: (v: AppView) => void; tobi: Tobi; selectedRunId?: string; onInspectTest?: (test: any) => void; onSelectBug?: (id: string) => void }) {
   const run = tobi.state.runs?.find((r) => r.id === selectedRunId) || tobi.state.runs?.[0];
   if (!run) {
     return (
@@ -1038,8 +1042,36 @@ function RunDetailPage({ navigate, tobi, selectedRunId, onInspectTest, onSelectB
       </div>
     );
   }
-  const allTests = (run.tests || []) as unknown as TestItem[];
   const activeScope = tobi.auditScope || "fullstack";
+  return (
+    <RunDetailContent
+      key={`${run.id}:${activeScope}`}
+      navigate={navigate}
+      tobi={tobi}
+      run={run}
+      activeScope={activeScope}
+      onInspectTest={onInspectTest}
+      onSelectBug={onSelectBug}
+    />
+  );
+}
+
+function RunDetailContent({
+  navigate,
+  tobi,
+  run,
+  activeScope,
+  onInspectTest,
+  onSelectBug,
+}: {
+  navigate: (v: AppView) => void;
+  tobi: Tobi;
+  run: NonNullable<Tobi["state"]["runs"]>[number];
+  activeScope: string;
+  onInspectTest?: (test: any) => void;
+  onSelectBug?: (id: string) => void;
+}) {
+  const allTests = (run.tests || []) as unknown as TestItem[];
   const tests = allTests.filter((t) => {
     if (activeScope === "frontend") return !isApiSpecOrTest(t.spec, t.name);
     if (activeScope === "backend") return isApiSpecOrTest(t.spec, t.name);
@@ -1056,7 +1088,9 @@ function RunDetailPage({ navigate, tobi, selectedRunId, onInspectTest, onSelectB
   const [suite, setSuite] = useState("all");
   const [page, setPage] = useState(1);
   const [media, setMedia] = useState<"snapshot" | "video">("snapshot");
-  const [selected, setSelected] = useState<TestItem>(tests.find((t) => t.status === "Failed") || tests[0] || allTests[0]);
+  const [selected, setSelected] = useState<TestItem | undefined>(
+    tests.find((t) => t.status === "Failed") || tests[0] || allTests[0]
+  );
   const pageSize = 12;
 
   const filtered = tests.filter((t) => {
@@ -1072,13 +1106,17 @@ function RunDetailPage({ navigate, tobi, selectedRunId, onInspectTest, onSelectB
   const reset = <T,>(fn: (v: T) => void) => (v: T) => { fn(v); setPage(1); };
 
   const failed = selected?.status === "Failed";
-  const bug = failed ? tobi.state.bugs.find((b) => selected.name.includes(b.id)) || tobi.state.bugs[0] : undefined;
+  const bug = failed && selected ? tobi.state.bugs.find((b) => selected.name.includes(b.id)) || tobi.state.bugs[0] : undefined;
   const diag = bug ? diagOf(bug) : {};
   const failedStep = selected?.steps?.find((s) => s.status === "Failed");
-  const steps: StepItem[] = selected?.steps?.length ? selected.steps : [
-    { action: "Navigate", target: "/login", status: "Passed", duration: "180ms" },
-    { action: "Assert", target: "expect().toBeVisible()", status: "Passed", duration: "35ms" },
-  ];
+  const steps: StepItem[] = selected?.steps?.length ? selected.steps : (
+    selected
+      ? [
+          { action: "Navigate", target: "/login", status: "Passed", duration: "180ms" },
+          { action: "Assert", target: "expect().toBeVisible()", status: "Passed", duration: "35ms" },
+        ]
+      : []
+  );
   const passedPct = (run.passed / Math.max(1, run.total)) * 100;
 
   return <>
@@ -1222,7 +1260,7 @@ function RunDetailPage({ navigate, tobi, selectedRunId, onInspectTest, onSelectB
         <StepList steps={steps} />
 
         <div className="inspector-actions">
-          <Button small onClick={() => onInspectTest && onInspectTest(selected)}><Icon name="eye" size="sm" />Ver Detalle Studio</Button>
+          <Button small onClick={() => selected && onInspectTest && onInspectTest(selected)}><Icon name="eye" size="sm" />Ver Detalle Studio</Button>
           <Button variant="secondary" small onClick={() => { if (bug) onSelectBug?.(bug.id); navigate("diagnostic"); }}><Icon name="pulse" size="sm" />Diagnóstico</Button>
           <Button variant="secondary" small onClick={() => navigate("specs")}><Icon name="code" size="sm" />Ver spec</Button>
           {bug && <Button small onClick={() => { onSelectBug?.(bug.id); navigate("bug-detail"); }}>Abrir {bug.id}<Icon name="arrow" size="sm" /></Button>}
@@ -1428,11 +1466,22 @@ function BugTrackerPage({ navigate, tobi, onSelectBug }: { navigate: (v: AppView
   </>;
 }
 
-function BugDetailPage({ navigate, tobi, selectedBugId }: { navigate: (v: AppView) => void; tobi: Tobi; selectedBugId?: string }) {
+export function BugDetailPage({ navigate, tobi, selectedBugId }: { navigate: (v: AppView) => void; tobi: Tobi; selectedBugId?: string }) {
   const [evidence, setEvidence] = useState<"capture" | "console" | "diag" | "spec" | "plantillas">("capture");
   const [mode, setMode] = useState<"video" | "snapshot">("video");
   const [copied, setCopied] = useState(false);
   const bug = tobi.state.bugs.find((b) => b.id === selectedBugId) || tobi.state.bugs[0];
+  if (!bug) {
+    return (
+      <div className="panel" style={{ padding: 32, textAlign: "center" }}>
+        <h2 className="heading-sm">Sin bugs registrados</h2>
+        <p className="t-muted">No se encontraron incidentes para este proyecto.</p>
+        <div style={{ marginTop: 16 }}>
+          <Button variant="secondary" onClick={() => navigate("bug-tracker")}>Volver a Bug Tracker</Button>
+        </div>
+      </div>
+    );
+  }
   const diag = diagOf(bug);
   const isTobi = tobi.activeProjectId === "tobitests" || tobi.activeProjectId === "tobi";
   const video = bug.videoUrl || (isTobi ? "/evidence/videos/tobitests-bug-01-replay.webm" : null);
@@ -1730,7 +1779,7 @@ function SpecsPage({ navigate, tobi }: { navigate: (v: AppView) => void; tobi: T
   </>;
 }
 
-function SuitesPage({ navigate, tobi, onInspectTest }: { navigate: (v: AppView) => void; tobi: Tobi; onInspectTest?: (test: any) => void }) {
+export function SuitesPage({ navigate, tobi, onInspectTest }: { navigate: (v: AppView) => void; tobi: Tobi; onInspectTest?: (test: any) => void }) {
   const allSuites = tobi.state.suites;
   const activeScope = tobi.auditScope || "fullstack";
   const filteredSuites = allSuites.filter((s) => {
@@ -1741,7 +1790,7 @@ function SuitesPage({ navigate, tobi, onInspectTest }: { navigate: (v: AppView) 
   const suites = filteredSuites.length > 0 ? filteredSuites : allSuites;
   const [name, setName] = useState(suites[0]?.name || "");
   const current = suites.find((s) => s.name === name) || suites[0];
-  const tests = (tobi.state.runs[0]?.tests as unknown as TestItem[]).filter((t) => t.spec === current?.specFile);
+  const tests = ((tobi.state.runs?.[0]?.tests ?? []) as unknown as TestItem[]).filter((t) => t.spec === current?.specFile);
 
   const untestedRoutes = tobi.agentDigest?.untestedRoutes || [];
 
@@ -2476,6 +2525,7 @@ function Operations({ view, navigate, onHome, tobi }: { view: AppView; navigate:
         test={inspectedTest}
         runs={tobi.state.runs}
         projectUrl={tobi.state.project.url}
+        projectSlug={tobi.activeProjectId}
         bugs={tobi.state.bugs}
         auditScope={tobi.auditScope}
         onClose={() => setInspectedTest(null)}

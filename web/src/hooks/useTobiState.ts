@@ -1,5 +1,39 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import tobiData from '../data/tobi-state.json';
+
+const PROTECTED_DEMO_SLUGS = new Set([
+  'tobitests',
+  'tobi',
+  'vetconnect',
+  'vetconnect-demo',
+  'tobitests-self-audit',
+]);
+
+function normalizeSlugForGuard(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/^custom-/, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+}
+
+function isMockLocked(projectId?: string): boolean {
+  try {
+    if (localStorage.getItem('__lockMock') === 'true') {
+      return true;
+    }
+    if (projectId) {
+      const cachedStr = localStorage.getItem(`tobitests_state_${projectId}`);
+      if (cachedStr) {
+        const parsed = JSON.parse(cachedStr);
+        if (parsed && (parsed.__lockMock || parsed.__mockedByTest)) {
+          return true;
+        }
+      }
+    }
+  } catch {}
+  return false;
+}
 
 export type AuditScope = 'frontend' | 'backend' | 'fullstack';
 
@@ -236,6 +270,7 @@ export type FailureCategory = 'PRODUCT_BUG' | 'SELECTOR_FRAGILITY' | 'ENV_DRIFT'
 export interface HealingCandidate {
   fragileSelector: string;
   suggestedLocator: string;
+  strategy?: string;
   reason?: string;
   confidence?: number;
   autoHealable?: boolean;
@@ -256,6 +291,11 @@ export interface AgentDigestPayload {
     skipped: number;
     openBugs: number;
   };
+  failureBreakdown: {
+    PRODUCT_BUG: number;
+    SELECTOR_FRAGILITY: number;
+    ENV_DRIFT: number;
+  };
   actionableBugs: Array<{
     id: string;
     title: string;
@@ -265,14 +305,8 @@ export interface AgentDigestPayload {
     file: string;
     line: number;
     hypothesis: string;
+    fix: string;
     healingCandidate?: HealingCandidate | null;
-  }>;
-  healingCandidates?: Array<{
-    bugId: string;
-    spec: string;
-    fragileSelector: string;
-    suggestedLocator: string;
-    confidence: number;
   }>;
   untestedRoutes: string[];
 }
@@ -1092,7 +1126,14 @@ export function useTobiState() {
     }
   }, [antigravityLive?.orchestrationConfig]);
 
+  const activeProjectRef = useRef(activeProjectId);
+  activeProjectRef.current = activeProjectId;
+  const orchestrationConfigRef = useRef(orchestrationConfig);
+  orchestrationConfigRef.current = orchestrationConfig;
+  const switchAbortRef = useRef<AbortController | null>(null);
+
   const saveOrchestration = useCallback((newConfig: OrchestrationConfig) => {
+    orchestrationConfigRef.current = newConfig;
     setOrchestrationConfig(newConfig);
     saveOrchestrationConfig(newConfig);
     try {
@@ -1101,78 +1142,77 @@ export function useTobiState() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(newConfig),
       }).catch(() => {});
-    } catch (e) {}
+    } catch {}
   }, []);
 
   const setPrimaryAgent = useCallback((agentId: AgentEngineId) => {
-    setOrchestrationConfig((prev) => {
-      let nextSecondary = prev.secondaryAgent;
-      if (nextSecondary === agentId) {
-        nextSecondary = prev.primaryAgent !== agentId ? prev.primaryAgent : null;
-      }
-      const updated: OrchestrationConfig = {
-        ...prev,
-        primaryAgent: agentId,
-        secondaryAgent: nextSecondary,
-      };
-      saveOrchestration(updated);
-      return updated;
-    });
+    const prev = orchestrationConfigRef.current;
+    let nextSecondary = prev.secondaryAgent;
+    if (nextSecondary === agentId) {
+      nextSecondary = prev.primaryAgent !== agentId ? prev.primaryAgent : null;
+    }
+    const updated: OrchestrationConfig = {
+      ...prev,
+      primaryAgent: agentId,
+      secondaryAgent: nextSecondary,
+    };
+    saveOrchestration(updated);
   }, [saveOrchestration]);
 
   const setSecondaryAgent = useCallback((agentId: AgentEngineId | null) => {
-    setOrchestrationConfig((prev) => {
-      let nextPrimary = prev.primaryAgent;
-      if (agentId && nextPrimary === agentId) {
-        nextPrimary = prev.secondaryAgent || "antigravity";
-      }
-      const updated: OrchestrationConfig = {
-        ...prev,
-        primaryAgent: nextPrimary,
-        secondaryAgent: agentId,
-        mode: agentId === null ? "single" : prev.mode,
-      };
-      saveOrchestration(updated);
-      return updated;
-    });
+    const prev = orchestrationConfigRef.current;
+    let nextPrimary = prev.primaryAgent;
+    if (agentId && nextPrimary === agentId) {
+      nextPrimary = prev.secondaryAgent || "antigravity";
+    }
+    const updated: OrchestrationConfig = {
+      ...prev,
+      primaryAgent: nextPrimary,
+      secondaryAgent: agentId,
+      mode: agentId === null ? "single" : prev.mode,
+    };
+    saveOrchestration(updated);
   }, [saveOrchestration]);
 
   const swapAgentRoles = useCallback(() => {
-    setOrchestrationConfig((prev) => {
-      if (!prev.secondaryAgent) {
-        return prev;
-      }
-      const updated: OrchestrationConfig = {
-        ...prev,
-        primaryAgent: prev.secondaryAgent,
-        secondaryAgent: prev.primaryAgent,
-      };
-      saveOrchestration(updated);
-      return updated;
-    });
+    const prev = orchestrationConfigRef.current;
+    if (!prev.secondaryAgent) {
+      return;
+    }
+    const updated: OrchestrationConfig = {
+      ...prev,
+      primaryAgent: prev.secondaryAgent,
+      secondaryAgent: prev.primaryAgent,
+    };
+    saveOrchestration(updated);
   }, [saveOrchestration]);
 
   const toggleSecondaryAgent = useCallback((enabled?: boolean) => {
-    setOrchestrationConfig((prev) => {
-      const isNowSingle = enabled !== undefined ? !enabled : prev.mode === "dual";
-      const nextMode: "dual" | "single" = isNowSingle ? "single" : "dual";
-      let nextSecondary = prev.secondaryAgent;
-      if (nextMode === "dual" && !nextSecondary) {
-        nextSecondary = prev.primaryAgent === "opencode" ? "antigravity" : "opencode";
-      }
-      const updated: OrchestrationConfig = {
-        ...prev,
-        mode: nextMode,
-        secondaryAgent: nextMode === "single" ? null : nextSecondary,
-      };
-      saveOrchestration(updated);
-      return updated;
-    });
+    const prev = orchestrationConfigRef.current;
+    const isNowSingle = enabled !== undefined ? !enabled : prev.mode === "dual";
+    const nextMode: "dual" | "single" = isNowSingle ? "single" : "dual";
+    let nextSecondary = prev.secondaryAgent;
+    if (nextMode === "dual" && !nextSecondary) {
+      nextSecondary = prev.primaryAgent === "opencode" ? "antigravity" : "opencode";
+    }
+    const updated: OrchestrationConfig = {
+      ...prev,
+      mode: nextMode,
+      secondaryAgent: nextMode === "single" ? null : nextSecondary,
+    };
+    saveOrchestration(updated);
   }, [saveOrchestration]);
 
   const switchProject = useCallback((projectId: string) => {
+    switchAbortRef.current?.abort();
+    const controller = new AbortController();
+    switchAbortRef.current = controller;
+
+    activeProjectRef.current = projectId;
     setActiveProjectId(projectId);
-    localStorage.setItem("tobitests_active_project", projectId);
+    try {
+      localStorage.setItem("tobitests_active_project", projectId);
+    } catch {}
     const savedScopes = getSavedScopeMap();
     const resolvedScope: AuditScope = savedScopes[projectId] || "fullstack";
 
@@ -1193,7 +1233,7 @@ export function useTobiState() {
           });
           applied = true;
         }
-      } catch (e) {}
+      } catch {}
 
       if (!applied) {
         try {
@@ -1202,26 +1242,30 @@ export function useTobiState() {
             const fresh = createCustomProjectInitialState(match);
             setState(fresh);
           }
-        } catch (e) {}
+        } catch {}
       }
 
-      // Proactively fetch real ingested runs from /api/state?project=
-      fetch(`/api/state?project=${encodeURIComponent(projectId)}`)
+      if (isMockLocked(projectId)) {
+        return;
+      }
+
+      fetch(`/api/state?project=${encodeURIComponent(projectId)}`, { signal: controller.signal })
         .then(async (res) => {
-          if (res.ok) {
-            const serverState = await res.json();
-            if (serverState && serverState.project) {
-              const sc: AuditScope = savedScopes[projectId] || serverState.auditScope || "fullstack";
-              const updated = {
-                ...serverState,
-                auditScope: sc,
-                project: { ...serverState.project, auditScope: sc },
-              };
-              setState(updated);
-              try {
-                localStorage.setItem(`tobitests_state_${projectId}`, JSON.stringify(updated));
-              } catch (e) {}
-            }
+          if (!res.ok || controller.signal.aborted || activeProjectRef.current !== projectId || isMockLocked(projectId)) {
+            return;
+          }
+          const serverState = await res.json();
+          if (serverState && serverState.project && !controller.signal.aborted && activeProjectRef.current === projectId) {
+            const sc: AuditScope = savedScopes[projectId] || serverState.auditScope || "fullstack";
+            const updated = {
+              ...serverState,
+              auditScope: sc,
+              project: { ...serverState.project, auditScope: sc },
+            };
+            setState(updated);
+            try {
+              localStorage.setItem(`tobitests_state_${projectId}`, JSON.stringify(updated));
+            } catch {}
           }
         })
         .catch(() => {});
@@ -1229,28 +1273,59 @@ export function useTobiState() {
       return;
     }
 
-    const raw = tobiData as unknown as TobiState;
-    const enriched = ensureBuiltInDualScopeData(raw, "tobitests", resolvedScope);
-    const idleAgents = (enriched.officeAgents || []).map((a) => ({
-      ...a,
-      status: "idle",
-      bubble: a.idleBubble || "Descansando en la cafetería tras completar el run",
-    }));
-    const openBugsCount = (enriched.bugs || []).filter((b: any) => b.status !== "Resolved" && b.status !== "Closed").length;
-    setState({
-      ...enriched,
-      project: {
-        ...enriched.project,
-        name: "TobiTests",
-        url: "http://localhost:5180",
-        environment: "Dogfooding Local",
-      },
-      officeAgents: idleAgents,
-      metrics: {
-        ...enriched.metrics,
-        openBugs: openBugsCount,
-      },
-    });
+    const applyStaticTobiFallback = () => {
+      const raw = tobiData as unknown as TobiState;
+      const enriched = ensureBuiltInDualScopeData(raw, "tobitests", resolvedScope);
+      const idleAgents = (enriched.officeAgents || []).map((a) => ({
+        ...a,
+        status: "idle",
+        bubble: a.idleBubble || "Descansando en la cafetería tras completar el run",
+      }));
+      const openBugsCount = (enriched.bugs || []).filter((b: any) => b.status !== "Resolved" && b.status !== "Closed").length;
+      setState({
+        ...enriched,
+        project: {
+          ...enriched.project,
+          name: "TobiTests",
+          url: "http://localhost:5180",
+          environment: "Dogfooding Local",
+        },
+        officeAgents: idleAgents,
+        metrics: {
+          ...enriched.metrics,
+          openBugs: openBugsCount,
+        },
+      });
+    };
+
+    if (isMockLocked(projectId)) {
+      return;
+    }
+
+    fetch(`/api/state?project=tobitests`, { signal: controller.signal })
+      .then(async (res) => {
+        if (controller.signal.aborted || activeProjectRef.current !== projectId || isMockLocked(projectId)) {
+          return;
+        }
+        if (res.ok) {
+          const serverState = await res.json();
+          if (serverState && serverState.project && !controller.signal.aborted && activeProjectRef.current === projectId) {
+            const sc: AuditScope = savedScopes[projectId] || serverState.auditScope || "fullstack";
+            setState({
+              ...serverState,
+              auditScope: sc,
+              project: { ...serverState.project, auditScope: sc },
+            });
+            return;
+          }
+        }
+        applyStaticTobiFallback();
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && activeProjectRef.current === projectId && !isMockLocked(projectId)) {
+          applyStaticTobiFallback();
+        }
+      });
   }, [availableProjects]);
 
   const addProject = useCallback((params: { id?: string; name: string; repoPath: string; url?: string; backendUrl?: string; auditScope?: AuditScope; environment?: string; branch?: string; isCustom?: boolean; autoRun?: boolean }) => {
@@ -1347,7 +1422,30 @@ export function useTobiState() {
     }
   }, [customProjects, deletedProjects]);
 
-  const removeProject = useCallback((projectId: string) => {
+  const removeProject = useCallback(async (projectId: string): Promise<{ ok: boolean; error?: string }> => {
+    const normalized = normalizeSlugForGuard(projectId);
+    if (PROTECTED_DEMO_SLUGS.has(normalized)) {
+      return { ok: false, error: `Protected demo project '${normalized}' cannot be deleted` };
+    }
+
+    try {
+      const res = await fetch("/api/project/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project: projectId }),
+      });
+      if (!res.ok) {
+        let errorMsg = `Delete failed (HTTP ${res.status})`;
+        try {
+          const payload = await res.json();
+          if (payload?.error) errorMsg = String(payload.error);
+        } catch {}
+        return { ok: false, error: errorMsg };
+      }
+    } catch (err) {
+      return { ok: false, error: `Unable to delete project: ${String(err)}` };
+    }
+
     const updated = customProjects.filter((p) => p.id !== projectId);
     setCustomProjects(updated);
     setDiscoveredProjects((prev) => prev.filter((p) => p.id !== projectId));
@@ -1366,18 +1464,14 @@ export function useTobiState() {
         delete customStates[projectId];
         localStorage.setItem("tobitests_custom_states_v1", JSON.stringify(customStates));
       }
-      fetch("/api/project/delete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project: projectId }),
-      }).catch(() => {});
-    } catch (e) {}
+    } catch {}
 
     if (activeProjectId === projectId || updated.length === 0 || !updated.some(p => p.id === activeProjectId)) {
       switchProject("tobitests");
     } else {
       switchProject(updated[0].id);
     }
+    return { ok: true };
   }, [customProjects, deletedProjects, activeProjectId, switchProject]);
 
   const restoreDefaultProjects = useCallback(() => {
@@ -1393,172 +1487,183 @@ export function useTobiState() {
     switchProject("tobitests");
   }, [switchProject]);
 
+  // One-time mount telemetry hydration
   useEffect(() => {
-    let es: EventSource | null = null;
-    let pollInterval: any = null;
+    const controller = new AbortController();
 
-    const fetchLiveTelemetry = async () => {
+    const fetchMountTelemetry = async () => {
+      if (isMockLocked(activeProjectRef.current)) return;
       let live: any = null;
       try {
-        const res = await fetch('/api/antigravity/live');
+        const res = await fetch('/api/antigravity/live', { signal: controller.signal });
         if (res.ok) {
           const parsed = await res.json();
           if (parsed && !parsed.error) live = parsed;
         }
-      } catch (e) {}
+      } catch {}
 
-      if (!live) {
+      if (!live && !controller.signal.aborted) {
         try {
-          const resFallback = await fetch('/data/antigravity-live.json');
+          const resFallback = await fetch('/data/antigravity-live.json', { signal: controller.signal });
           if (resFallback.ok) {
             const parsed = await resFallback.json();
             if (parsed && !parsed.error) live = parsed;
           }
-        } catch (e) {}
+        } catch {}
       }
 
-      if (live) {
-        setAntigravityLive(live);
-        let isMockLocked = false;
-        try {
-          if (localStorage.getItem("__lockMock") === "true") {
-            isMockLocked = true;
-          }
-        } catch (e) {}
+      if (!live || controller.signal.aborted || isMockLocked(activeProjectRef.current)) return;
+      setAntigravityLive(live);
 
-        if (isMockLocked) {
-          return;
-        }
-
-        const urlParams = new URLSearchParams(window.location.search);
-        const urlProject = urlParams.get("project");
-        const storedActive = localStorage.getItem("tobitests_active_project");
-        const effectiveProject = urlProject || storedActive;
-
-        if (effectiveProject) {
-          if (activeProjectId !== effectiveProject) {
-            setActiveProjectId(effectiveProject);
-            fetch(`/api/state?project=${encodeURIComponent(effectiveProject)}`)
-              .then(async (r) => {
-                if (r.ok) {
-                  const freshData = await r.json();
-                  if (freshData && freshData.project) {
-                    setState((prev) => ({
-                      ...freshData,
-                      liveRun: freshData.liveRun || prev.liveRun,
-                      auditScope: prev.auditScope || freshData.auditScope || "fullstack",
-                      project: { ...freshData.project, auditScope: prev.auditScope || freshData.auditScope || "fullstack" },
-                    }));
-                  }
-                }
-              })
-              .catch(() => {});
-          }
-        } else if (live.activeProject) {
-          const liveProj = live.activeProject;
-          if (activeProjectId !== liveProj) {
-            setActiveProjectId(liveProj);
-            try {
-              localStorage.setItem("tobitests_active_project", liveProj);
-            } catch (e) {}
-            fetch(`/api/state?project=${encodeURIComponent(liveProj)}`)
-              .then(async (r) => {
-                if (r.ok) {
-                  const freshData = await r.json();
-                  if (freshData && freshData.project) {
-                    setState((prev) => ({
-                      ...freshData,
-                      liveRun: freshData.liveRun || prev.liveRun,
-                      auditScope: prev.auditScope || freshData.auditScope || "fullstack",
-                      project: { ...freshData.project, auditScope: prev.auditScope || freshData.auditScope || "fullstack" },
-                    }));
-                  }
-                }
-              })
-              .catch(() => {});
-          }
+      const urlParams = new URLSearchParams(window.location.search);
+      const urlProject = urlParams.get("project");
+      let storedActive: string | null = null;
+      try {
+        storedActive = localStorage.getItem("tobitests_active_project");
+      } catch {}
+      const effectiveProject = urlProject || storedActive || live.activeProject;
+      if (effectiveProject && activeProjectRef.current !== effectiveProject) {
+        activeProjectRef.current = effectiveProject;
+        setActiveProjectId(effectiveProject);
+        if (!urlProject && !storedActive) {
+          try {
+            localStorage.setItem("tobitests_active_project", effectiveProject);
+          } catch {}
         }
       }
     };
 
-    fetchLiveTelemetry();
+    fetchMountTelemetry();
+    return () => {
+      controller.abort();
+      switchAbortRef.current?.abort();
+    };
+  }, []);
 
-    // Check if active project has completed runs on disk to hydrate immediately on mount
-    const currentActive = localStorage.getItem("tobitests_active_project") || activeProjectId;
-    if (currentActive) {
-      const isCustom = currentActive.startsWith("custom-");
-      const cleanSlug = currentActive.replace(/^custom-/, "");
+  // Project-scoped state hydration + SSE subscription with single shared fallback poller
+  useEffect(() => {
+    const targetProject = activeProjectId || 'tobitests';
+    const controller = new AbortController();
+    let es: EventSource | null = null;
+    let pollInterval: ReturnType<typeof setInterval> | null = null;
+
+    const clearPoller = () => {
+      if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+      }
+    };
+
+    const fetchLiveTelemetry = async () => {
+      if (controller.signal.aborted || isMockLocked(targetProject)) return;
+      try {
+        const res = await fetch('/api/antigravity/live', { signal: controller.signal });
+        if (res.ok && !controller.signal.aborted && activeProjectRef.current === targetProject && !isMockLocked(targetProject)) {
+          const parsed = await res.json();
+          if (parsed && !parsed.error) {
+            setAntigravityLive(parsed);
+          }
+        }
+      } catch {}
+    };
+
+    const startPoller = () => {
+      if (pollInterval || controller.signal.aborted) return;
+      pollInterval = setInterval(async () => {
+        if (controller.signal.aborted || activeProjectRef.current !== targetProject || isMockLocked(targetProject)) return;
+        try {
+          const res = await fetch(`/api/state?project=${encodeURIComponent(targetProject)}`, { signal: controller.signal });
+          if (res.ok && !controller.signal.aborted && activeProjectRef.current === targetProject && !isMockLocked(targetProject)) {
+            const data = await res.json();
+            if (data && data.project) {
+              setState(data);
+              setConnected(true);
+            }
+          }
+        } catch {}
+        fetchLiveTelemetry();
+      }, 2500);
+    };
+
+    // Sequential hydration fallback: /api/state first, then static /data/*.json only if !res.ok
+    const hydrateProjectState = async () => {
+      if (isMockLocked(targetProject)) return;
+      const isCustom = targetProject.startsWith("custom-");
+      const cleanSlug = targetProject.replace(/^custom-/, "");
       const candidates = isCustom
         ? [
-            `/api/state?project=${encodeURIComponent(currentActive)}`,
-            `/data/${currentActive}-state.json`,
+            `/api/state?project=${encodeURIComponent(targetProject)}`,
+            `/data/${targetProject}-state.json`,
             `/data/${cleanSlug}-state.json`,
           ]
         : [
-            `/api/state?project=${encodeURIComponent(currentActive)}`,
-            `/data/${currentActive}-state.json`,
+            `/api/state?project=${encodeURIComponent(targetProject)}`,
+            `/data/${targetProject}-state.json`,
           ];
-      candidates.forEach((url) => {
-        fetch(url)
-          .then(async (res) => {
-            if (res.ok) {
-              const fresh = await res.json();
-              if (fresh && (fresh.project || (Array.isArray(fresh.runs) && fresh.runs.length > 0))) {
-                let isMockLocked = false;
-                try {
-                  if (localStorage.getItem("__lockMock") === "true") {
-                    isMockLocked = true;
-                  }
-                  const cachedStr = localStorage.getItem(`tobitests_state_${currentActive}`);
-                  if (cachedStr) {
-                    const parsedCached = JSON.parse(cachedStr);
-                    if (parsedCached.__lockMock || parsedCached.__mockedByTest) {
-                      isMockLocked = true;
-                    }
-                  }
-                } catch (e) {}
 
-                if (!isMockLocked) {
-                  setState((prev) => ({
-                    ...fresh,
-                    liveRun: fresh.liveRun || prev.liveRun,
-                    auditScope: prev.auditScope || fresh.auditScope || "fullstack",
-                    project: { ...fresh.project, auditScope: prev.auditScope || fresh.auditScope || "fullstack" },
-                  }));
-                  try {
-                    localStorage.setItem(`tobitests_state_${currentActive}`, JSON.stringify(fresh));
-                  } catch (e) {}
-                }
-              }
+      for (const url of candidates) {
+        if (controller.signal.aborted || activeProjectRef.current !== targetProject || isMockLocked(targetProject)) {
+          return;
+        }
+        try {
+          const res = await fetch(url, { signal: controller.signal });
+          if (res.ok) {
+            const fresh = await res.json();
+            if (
+              fresh &&
+              (fresh.project || (Array.isArray(fresh.runs) && fresh.runs.length > 0)) &&
+              !controller.signal.aborted &&
+              activeProjectRef.current === targetProject &&
+              !isMockLocked(targetProject)
+            ) {
+              setState((prev) => ({
+                ...fresh,
+                liveRun: fresh.liveRun || prev.liveRun,
+                auditScope: prev.auditScope || fresh.auditScope || "fullstack",
+                project: { ...fresh.project, auditScope: prev.auditScope || fresh.auditScope || "fullstack" },
+              }));
+              try {
+                localStorage.setItem(`tobitests_state_${targetProject}`, JSON.stringify(fresh));
+              } catch {}
             }
-          })
-          .catch(() => {});
-      });
-    }
+            return;
+          }
+        } catch {}
+      }
+    };
+
+    hydrateProjectState();
 
     try {
-      es = new EventSource(`/api/stream?project=${encodeURIComponent(currentActive)}`);
-      es.onopen = () => setConnected(true);
+      es = new EventSource(`/api/stream?project=${encodeURIComponent(targetProject)}`);
+      es.onopen = () => {
+        setConnected(true);
+        clearPoller();
+      };
       es.onmessage = (event) => {
+        if (controller.signal.aborted || activeProjectRef.current !== targetProject) return;
         try {
           const data = JSON.parse(event.data);
-          const currentProjId = localStorage.getItem("tobitests_active_project") || activeProjectId;
+          if (isMockLocked(targetProject)) return;
           if (data?.type === 'ANTIGRAVITY_LIVE' && data.payload) {
             setAntigravityLive(data.payload);
           } else if (data?.type === 'UPDATE' && data.payload) {
             const updateProj = data.project || data.payload?.project?.id || data.payload?.project?.name;
-            const matches = !updateProj || updateProj === currentProjId || updateProj.replace(/^custom-/, '') === currentProjId.replace(/^custom-/, '');
+            const matches =
+              !updateProj ||
+              updateProj === targetProject ||
+              String(updateProj).replace(/^custom-/, '') === targetProject.replace(/^custom-/, '');
             if (matches) {
               setState(data.payload);
-              if (currentProjId.startsWith("custom-")) {
+              if (targetProject.startsWith("custom-")) {
                 try {
-                  localStorage.setItem(`tobitests_state_${currentProjId}`, JSON.stringify(data.payload));
-                } catch (e) {}
+                  localStorage.setItem(`tobitests_state_${targetProject}`, JSON.stringify(data.payload));
+                } catch {}
               }
             }
           } else if (data?.type === 'INIT' && data.payload) {
             const initProj = data.project || 'tobitests';
-            if (initProj === currentProjId || (initProj === 'tobitests' && currentProjId === 'tobitests')) {
+            if (initProj === targetProject || (initProj === 'tobitests' && targetProject === 'tobi')) {
               setState(data.payload);
             }
           }
@@ -1566,41 +1671,32 @@ export function useTobiState() {
           console.warn('[TobiTests Bridge] Parse error:', e);
         }
       };
+      // Keep EventSource open on transient errors so browser native reconnect remains active.
       es.onerror = () => {
         setConnected(false);
-        es?.close();
-        pollInterval = setInterval(async () => {
-          try {
-            const currentProjId = localStorage.getItem("tobitests_active_project") || activeProjectId;
-            const res = await fetch(`/api/state?project=${encodeURIComponent(currentProjId)}`);
-            if (res.ok) {
-              const data = await res.json();
-              setState(data);
-              setConnected(true);
-            }
-          } catch (err) {}
-          fetchLiveTelemetry();
-        }, 2500);
+        startPoller();
       };
-    } catch (e) {
+    } catch {
       console.warn('[TobiTests Bridge] SSE failed, using local data');
-      pollInterval = setInterval(fetchLiveTelemetry, 2500);
+      startPoller();
     }
 
     return () => {
+      controller.abort();
       es?.close();
-      if (pollInterval) clearInterval(pollInterval);
+      clearPoller();
     };
-  }, []);
+  }, [activeProjectId]);
 
   const updateState = useCallback(async (newState: Partial<TobiState>) => {
     const merged = { ...state, ...newState };
     setState(merged);
+    const targetProj = activeProjectRef.current || 'tobitests';
     try {
-      await fetch('/api/state', {
+      await fetch(`/api/state?project=${encodeURIComponent(targetProj)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(merged)
+        body: JSON.stringify(merged),
       });
     } catch (e) {
       console.warn('[TobiTests Bridge] Could not push state update:', e);
@@ -1761,6 +1857,7 @@ Entonces ${bug.entonces}
 
   const runLiveAudit = useCallback((overrideScope?: AuditScope) => {
     const activeSc = overrideScope || auditScope;
+    const prevLiveRun = state.liveRun;
     setAllAgentsMode("working");
     setState((prev) => ({
       ...prev,
@@ -1784,6 +1881,22 @@ Entonces ${bug.entonces}
         ],
       },
     }));
+
+    const revertOnFailure = (reason: string) => {
+      setAllAgentsMode("idle");
+      setState((prev) => ({
+        ...prev,
+        liveRun: {
+          ...prevLiveRun,
+          status: "Failed",
+          telemetryLogs: [
+            { time: new Date().toLocaleTimeString(), level: "ERROR", message: reason, source: "ORCHESTRATOR" },
+            ...(prevLiveRun?.telemetryLogs || []),
+          ],
+        },
+      }));
+    };
+
     try {
       fetch("/api/audit/trigger", {
         method: "POST",
@@ -1794,9 +1907,24 @@ Entonces ${bug.entonces}
           url: state.project.url,
           repoPath: state.project.repoPath,
         }),
-      }).catch(() => {});
-    } catch (e) {}
-  }, [activeProjectId, auditScope, state.project, setAllAgentsMode]);
+      })
+        .then(async (res) => {
+          if (!res.ok) {
+            let errText = `Audit trigger rejected (HTTP ${res.status})`;
+            try {
+              const payload = await res.json();
+              if (payload?.error) errText = String(payload.error);
+            } catch {}
+            revertOnFailure(errText);
+          }
+        })
+        .catch((err) => {
+          revertOnFailure(`Audit trigger failed: ${String(err)}`);
+        });
+    } catch (err) {
+      revertOnFailure(`Audit trigger failed: ${String(err)}`);
+    }
+  }, [activeProjectId, auditScope, state.project, state.liveRun, setAllAgentsMode]);
 
   const rerunTest = useCallback((_testName: string) => {
     runLiveAudit(auditScope);
@@ -1835,7 +1963,13 @@ Entonces ${bug.entonces}
       });
       const json = await res.json();
       const inner = json?.result || {};
-      const healedCount = Number(inner.healed_count ?? inner.healedCount ?? (inner.healedFiles?.length || 0));
+      const healedCount = Number(
+        inner.healedCount ??
+          inner.healed_count ??
+          (Array.isArray(inner.candidates)
+            ? inner.candidates.filter((c: { applied?: boolean }) => Boolean(c?.applied)).length
+            : 0)
+      );
       const msg =
         healedCount > 0
           ? `Self-healing aplicado: ${healedCount} selector${healedCount === 1 ? '' : 'es'} estabilizado${healedCount === 1 ? '' : 's'}.`

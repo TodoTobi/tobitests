@@ -36,15 +36,25 @@ export function useAgentMotion(agents: OfficeAgent[], isSimulating: boolean, isS
   const lastT = useRef(0);
   const lastEmit = useRef(0);
 
-  if (store.current.size === 0) {
-    for (const a of agents) {
-      const route = (a.status === "working" ? ROUTES[a.id]?.working : ROUTES[a.id]?.idle) || [];
-      const start = route[0] ? { x: route[0].gx, y: route[0].gy } : FALLBACK;
-      store.current.set(a.id, { x: start.x, y: start.y, path: [], goalIdx: 0, dwell: 0, dir: 1, action: "idle", prevStandup: false });
-    }
-  }
+  const createMotionState = (a: OfficeAgent): MotionState => {
+    const route = (a.status === "working" ? ROUTES[a.id]?.working : ROUTES[a.id]?.idle) || [];
+    const start = route[0] ? { x: route[0].gx, y: route[0].gy } : FALLBACK;
+    return { x: start.x, y: start.y, path: [], goalIdx: 0, dwell: 0, dir: 1, action: "idle", prevStandup: false };
+  };
 
   useEffect(() => {
+    const activeIds = new Set(agents.map((a) => a.id));
+    for (const a of agents) {
+      if (!store.current.has(a.id)) {
+        store.current.set(a.id, createMotionState(a));
+      }
+    }
+    for (const existingId of Array.from(store.current.keys())) {
+      if (!activeIds.has(existingId)) {
+        store.current.delete(existingId);
+      }
+    }
+
     let raf = 0;
     const tick = (t: number) => {
       if (!lastT.current) lastT.current = t;
@@ -139,7 +149,10 @@ export function useAgentMotion(agents: OfficeAgent[], isSimulating: boolean, isS
         lastEmit.current = t;
         setPoses(
           agents.map((a) => {
-            const m = store.current.get(a.id)!;
+            const m = store.current.get(a.id);
+            if (!m) {
+              return { id: a.id, x: FALLBACK.x, y: FALLBACK.y, dir: 1, action: "idle" as const };
+            }
             return { id: a.id, x: m.x, y: m.y, dir: m.dir, action: m.action };
           })
         );
