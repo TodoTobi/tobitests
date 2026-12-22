@@ -45,6 +45,14 @@ def atomic_write_json(path: Path, payload: Dict[str, Any], retries: int = 6, del
         raise
 
 
+def _get_ingest_module():
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import ingest_playwright_results as ing_mod
+    return ing_mod
+
+
 def sync_once(repo_root: Path, slug: str) -> int:
     """
     Sincroniza los specs de disco con el estado canónico.
@@ -84,22 +92,15 @@ def sync_once(repo_root: Path, slug: str) -> int:
                 break
 
     # 2. Agregar specs nuevos encontrados en disco que pertenezcan al proyecto
+    ing_mod = _get_ingest_module()
     for sdir in search_dirs:
         if not sdir.exists():
             continue
         for sf in sorted(sdir.iterdir()):
-            if not sf.is_file() or not sf.name.endswith(".spec.ts"):
+            if not sf.is_file() or not ing_mod.matches_project_spec(sf.name, slug):
                 continue
 
-            belongs = (
-                sf.name.startswith(f"{slug}-")
-                or sf.name == f"{slug}.spec.ts"
-                or sf.name.startswith(f"custom-{slug}")
-            )
-            if slug in ("tobitests", "tobi"):
-                belongs = belongs or sf.name.startswith("tobitests-") or sf.name.startswith("tobi-")
-
-            if belongs and sf.name not in specs_by_name:
+            if sf.name not in specs_by_name:
                 try:
                     content = sf.read_text(encoding="utf-8")
                 except Exception:
@@ -120,10 +121,6 @@ def sync_once(repo_root: Path, slug: str) -> int:
     if changed > 0:
         state["specs"] = specs_list
         atomic_write_json(target_state, state)
-        if slug in ("tobitests", "tobi"):
-            src_state = repo_root / "web" / "src" / "data" / "tobi-state.json"
-            if src_state.exists():
-                atomic_write_json(src_state, state)
 
     return changed
 

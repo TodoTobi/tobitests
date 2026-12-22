@@ -3,12 +3,13 @@
 TobiTests Native MCP (Model Context Protocol) Stdio Server & Tool Dispatcher.
 
 Exposes TobiTests autonomous QA capabilities to AI coding agents (Antigravity,
-OpenCode, Claude Code, Cursor, Codex, Windsurf) with < 450-token structured digests.
+OpenCode, Claude Code, Cursor, Codex, Windsurf) with <= 8 KB compact JSON digests.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 from pathlib import Path
@@ -142,12 +143,21 @@ TOOLS_CATALOG: List[Dict[str, Any]] = [
 
 
 def _resolve_root(arguments: Dict[str, Any], default_repo_root: Optional[Path]) -> Path:
+    # workspaceRoot is an explicitly caller-trusted local directory passed over stdio.
     ws_override = arguments.get("workspaceRoot")
     if ws_override:
         return Path(str(ws_override)).resolve()
     if default_repo_root is not None:
         return default_repo_root.resolve()
     return resolve_default_repo_root()
+
+
+def _catalog_enums(tool_name: str, prop: str) -> set[str]:
+    for tool in TOOLS_CATALOG:
+        if tool.get("name") == tool_name:
+            vals = tool.get("inputSchema", {}).get("properties", {}).get(prop, {}).get("enum", [])
+            return {str(v) for v in vals}
+    return set()
 
 
 def dispatch_tool(
@@ -200,12 +210,15 @@ def dispatch_tool(
         if args.get("healSpecs"):
             argv.append("--heal-specs")
 
-        exit_code = ing.main(argv)
+        result = ing.run_audit_and_ingest(argv, redirect_child_stdout_to_stderr=True)
         digest_file = root / "workspaces" / project_slug / "agent-digest.json"
         digest = json.loads(digest_file.read_text(encoding="utf-8")) if digest_file.exists() else None
         return {
-            "ok": exit_code == 0,
-            "exitCode": exit_code,
+            "ok": result["exitCode"] == 0,
+            "exitCode": result["exitCode"],
+            "playwrightExitCode": result["playwrightExitCode"],
+            "hasFailures": result["hasFailures"],
+            "healingWarnings": result["healingWarnings"],
             "project": project_slug,
             "digest": digest,
         }
@@ -219,8 +232,7 @@ def dispatch_tool(
         state_file = ing.state_path(root, project_slug)
         if state_file.exists():
             state = json.loads(state_file.read_text(encoding="utf-8"))
-            generated = ing.generate_agent_digest(root, project_slug, state)
-            return json.loads(generated.read_text(encoding="utf-8"))
+            return ing.build_agent_digest(project_slug, state)
 
         return {
             "ok": False,
@@ -236,21 +248,36 @@ def dispatch_tool(
             return {"ok": False, "error": f"State file not found for project '{project_slug}'"}
         state = json.loads(state_file.read_text(encoding="utf-8"))
         candidates = ing.heal_fragile_selectors(root, state.get("bugs", []), apply_changes=apply_changes)
+        healed_count = sum(1 for c in candidates if c.get("applied"))
         return {
             "ok": True,
             "project": project_slug,
             "apply": apply_changes,
+            "healedCount": healed_count,
             "candidates": candidates,
         }
 
     if name == "tobitests_blackboard_sync":
+        status_val = args.get("status")
+        if status_val is not None and status_val not in _catalog_enums("tobitests_blackboard_sync", "status"):
+            raise ValueError(f"Invalid 'status' value: {status_val}")
+        orch_val = args.get("orchestrator")
+        if orch_val is not None and orch_val not in _catalog_enums("tobitests_blackboard_sync", "orchestrator"):
+            raise ValueError(f"Invalid 'orchestrator' value: {orch_val}")
+        scope_val = args.get("scope")
+        if scope_val is not None and scope_val not in _catalog_enums("tobitests_blackboard_sync", "scope"):
+            raise ValueError(f"Invalid 'scope' value: {scope_val}")
+        step_val = args.get("step")
+        if step_val is not None and (isinstance(step_val, bool) or not isinstance(step_val, int) or not (1 <= step_val <= 8)):
+            raise ValueError(f"Invalid 'step' value (must be integer 1..8): {step_val!r}")
+
         live_path = cli.update_blackboard(
             repo_root=root,
-            status=args.get("status"),
-            orchestrator=args.get("orchestrator"),
-            step=args.get("step"),
+            status=status_val,
+            orchestrator=orch_val,
+            step=step_val,
             project_slug=cli.slugify(args["project"]) if args.get("project") else None,
-            audit_scope=args.get("scope"),
+            audit_scope=scope_val,
             url=args.get("url"),
         )
         live_data = json.loads(live_path.read_text(encoding="utf-8"))
@@ -302,12 +329,13 @@ def handle_request(
         tool_args = params.get("arguments") or {}
         try:
             res = dispatch_tool(tool_name, tool_args, default_repo_root=default_repo_root)
+            is_err = bool(isinstance(res, dict) and res.get("ok") is False)
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
                     "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}],
-                    "isError": False,
+                    "isError": is_err,
                 },
             }
         except Exception as exc:
@@ -331,6 +359,8 @@ def handle_request(
 
 
 def serve_stdio(default_repo_root: Optional[Path] = None) -> int:
+    """MCP 2024-11-05 NDJSON-only stdio transport; reserves rpc_out exclusively for JSON-RPC frames."""
+    rpc_out = sys.stdout
     while True:
         line = sys.stdin.readline()
         if not line:
@@ -339,39 +369,23 @@ def serve_stdio(default_repo_root: Optional[Path] = None) -> int:
         if not stripped:
             continue
 
-        # Support optional LSP Content-Length framing as well as raw NDJSON
-        if stripped.lower().startswith("content-length:"):
-            try:
-                length = int(stripped.split(":", 1)[1].strip())
-            except ValueError:
-                continue
-            while True:
-                hdr = sys.stdin.readline()
-                if not hdr or hdr.strip() == "":
-                    break
-            body = sys.stdin.read(length)
-            if not body:
-                break
-            raw_json = body
-        else:
-            raw_json = stripped
-
         try:
-            req = json.loads(raw_json)
+            req = json.loads(stripped)
         except json.JSONDecodeError as exc:
             err_resp = {
                 "jsonrpc": "2.0",
                 "id": None,
                 "error": {"code": -32700, "message": f"Parse error: {exc}"},
             }
-            sys.stdout.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
+            rpc_out.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
+            rpc_out.flush()
             continue
 
-        resp = handle_request(req, default_repo_root=default_repo_root)
+        with contextlib.redirect_stdout(sys.stderr):
+            resp = handle_request(req, default_repo_root=default_repo_root)
         if resp is not None:
-            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
+            rpc_out.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            rpc_out.flush()
 
     return 0
 
@@ -394,9 +408,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.call_tool:
-        tool_args = json.loads(args.args or "{}")
-        result = dispatch_tool(args.call_tool, tool_args, default_repo_root=root)
+        try:
+            tool_args = json.loads(args.args or "{}")
+            if not isinstance(tool_args, dict):
+                raise ValueError("--args must be a JSON object")
+            result = dispatch_tool(args.call_tool, tool_args, default_repo_root=root)
+        except (json.JSONDecodeError, ValueError, KeyError, PermissionError) as exc:
+            err_payload = {"ok": False, "tool": args.call_tool, "error": str(exc)}
+            print(json.dumps(err_payload, ensure_ascii=False), file=sys.stderr)
+            return 2
         print(json.dumps(result, ensure_ascii=False, indent=2))
+        if isinstance(result, dict) and result.get("ok") is False:
+            return 1
         return 0
 
     return serve_stdio(default_repo_root=root)

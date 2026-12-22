@@ -18,6 +18,7 @@ Responsibilities:
 
 import argparse
 import datetime
+import io
 import json
 import os
 import re
@@ -131,11 +132,12 @@ def state_path(repo_root: Path, slug: str) -> Path:
     """Devuelve la ruta canónica del archivo de estado según el Paso 0."""
     return repo_root / "web" / "public" / "data" / f"{slug}-state.json"
 
-def atomic_write_json(path: Path, payload: Dict[str, Any], retries: int = 6, delay: float = 0.05) -> None:
+def atomic_write_text(path: Path, content: str, retries: int = 6, delay: float = 0.05) -> None:
+    """Atomic UTF-8 text write with temp file + os.replace and Windows PermissionError retries."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.parent / f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp"
     try:
-        tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp_path.write_text(content, encoding="utf-8")
         for attempt in range(retries):
             try:
                 os.replace(tmp_path, path)
@@ -151,6 +153,26 @@ def atomic_write_json(path: Path, payload: Dict[str, Any], retries: int = 6, del
             except Exception:
                 pass
         raise
+
+
+def atomic_write_json(path: Path, payload: Dict[str, Any], retries: int = 6, delay: float = 0.05) -> None:
+    atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n", retries=retries, delay=delay)
+
+
+def matches_project_spec(filename: str, slug: str) -> bool:
+    """Delimiter-bounded spec matcher supporting optional 'custom-' prefix and tobi/tobitests alias."""
+    if not filename.endswith(".spec.ts") or not slug:
+        return False
+    slugs = {"tobitests", "tobi"} if slug in ("tobitests", "tobi") else {slug}
+    for s in slugs:
+        if (
+            filename == f"{s}.spec.ts"
+            or filename.startswith(f"{s}-")
+            or filename == f"custom-{s}.spec.ts"
+            or filename.startswith(f"custom-{s}-")
+        ):
+            return True
+    return False
 
 
 def locked_update(path: Path, fn: Callable[[Dict[str, Any]], Dict[str, Any]]) -> Dict[str, Any]:
@@ -220,10 +242,10 @@ def _suggest_semantic_locator(broken: str) -> Dict[str, Any]:
     raw = broken.strip()
     if raw.startswith("getBy"):
         return {
-            "brokenLocator": raw,
+            "fragileSelector": raw,
             "suggestedLocator": raw,
             "strategy": "wait-or-strict-disambiguation",
-            "canAutoHeal": False,
+            "autoHealable": False,
         }
 
     # Extraer pista legible desde data-testid, aria-label, id, clase o texto
@@ -231,20 +253,20 @@ def _suggest_semantic_locator(broken: str) -> Dict[str, Any]:
     if testid_match:
         tid = testid_match.group(1)
         return {
-            "brokenLocator": raw,
+            "fragileSelector": raw,
             "suggestedLocator": f"getByTestId('{tid}')",
             "strategy": "testid",
-            "canAutoHeal": True,
+            "autoHealable": True,
         }
 
     aria_match = re.search(r"""aria-label\s*=\s*["']([^"']+)["']""", raw)
     if aria_match:
         lbl = aria_match.group(1)
         return {
-            "brokenLocator": raw,
+            "fragileSelector": raw,
             "suggestedLocator": f"getByLabel('{lbl}')",
             "strategy": "label",
-            "canAutoHeal": True,
+            "autoHealable": True,
         }
 
     text_match = re.search(r""":has-text\(\s*["']([^"']+)["']\s*\)|text=\s*["']?([^"'\)]+)["']?""", raw)
@@ -253,17 +275,17 @@ def _suggest_semantic_locator(broken: str) -> Dict[str, Any]:
         role = "button" if "button" in raw.lower() or "btn" in raw.lower() else ("link" if raw.lower().startswith("a") else None)
         if role and txt:
             return {
-                "brokenLocator": raw,
+                "fragileSelector": raw,
                 "suggestedLocator": f"getByRole('{role}', {{ name: /{re.escape(txt)}/i }})",
                 "strategy": "semantic-role",
-                "canAutoHeal": True,
+                "autoHealable": True,
             }
         if txt:
             return {
-                "brokenLocator": raw,
+                "fragileSelector": raw,
                 "suggestedLocator": f"getByText(/{re.escape(txt)}/i)",
                 "strategy": "text",
-                "canAutoHeal": True,
+                "autoHealable": True,
             }
 
     # Derivar nombre legible desde id o clases CSS (.btn-old -> /old/i o /btn old/i)
@@ -287,10 +309,10 @@ def _suggest_semantic_locator(broken: str) -> Dict[str, Any]:
         strategy = "testid"
 
     return {
-        "brokenLocator": raw,
+        "fragileSelector": raw,
         "suggestedLocator": suggested,
         "strategy": strategy,
-        "canAutoHeal": True,
+        "autoHealable": True,
     }
 
 
@@ -330,7 +352,11 @@ def classify_failure(test_item: Dict[str, Any]) -> Dict[str, Any]:
         "504 gateway timeout",
         "target page, context or browser has been closed",
     )
-    if any(m in combined_lower for m in env_markers):
+    has_numeric_gateway = bool(re.search(r"->\s*(?:502|503|504)\b", combined_text))
+    has_http_500 = bool(re.search(r"->\s*500\b", combined_text))
+    if any(m in combined_lower for m in env_markers) or (
+        has_numeric_gateway and not page_errors and not has_http_500
+    ):
         return {
             "category": "ENV_DRIFT",
             "confidence": 0.94,
@@ -1814,11 +1840,29 @@ def update_journey_map_from_run(
 def validate_evidence_paths(state: Dict[str, Any], public_dir: Path) -> None:
     """
     Validates that all screenshot and video asset paths referenced in the state JSON
-    actually exist on disk under public_dir. Replaces non-existent paths with empty string
-    to prevent browser 404s.
+    stay contained within public_dir and exist on disk. Replaces invalid, escaping,
+    or non-existent paths with empty string to prevent 404s and path traversal.
     """
     if not public_dir.exists():
         return
+
+    resolved_public = public_dir.resolve()
+
+    def _is_valid_asset(raw_path: Any) -> bool:
+        if not raw_path or not isinstance(raw_path, str):
+            return False
+        cleaned = raw_path.strip()
+        if not cleaned or "\x00" in cleaned:
+            return False
+        rel_str = cleaned.lstrip("/\\")
+        if not rel_str or "\\" in rel_str or re.match(r"^[a-zA-Z]:", rel_str):
+            return False
+        try:
+            disk_file = (resolved_public / rel_str).resolve()
+            disk_file.relative_to(resolved_public)
+        except (ValueError, OSError):
+            return False
+        return disk_file.is_file()
 
     # 1. Validate journeyMap nodes
     nodes = state.get("journeyMap", {}).get("nodes", [])
@@ -1826,50 +1870,36 @@ def validate_evidence_paths(state: Dict[str, Any], public_dir: Path) -> None:
         for node in nodes:
             if isinstance(node, dict) and "screenshot" in node:
                 scr = node["screenshot"]
-                if scr and scr != "API_NODE":
-                    disk_file = public_dir / scr.lstrip("/\\")
-                    if not disk_file.exists():
-                        node["screenshot"] = ""
+                if scr and scr != "API_NODE" and not _is_valid_asset(scr):
+                    node["screenshot"] = ""
 
     # 2. Validate runs tests and steps
     for run in state.get("runs", []):
         for test in run.get("tests", []):
             scr = test.get("screenshot")
-            if scr:
-                disk_file = public_dir / scr.lstrip("/\\")
-                if not disk_file.exists():
-                    test["screenshot"] = ""
+            if scr and not _is_valid_asset(scr):
+                test["screenshot"] = ""
             vid = test.get("videoUrl")
-            if vid:
-                disk_file = public_dir / vid.lstrip("/\\")
-                if not disk_file.exists():
-                    test["videoUrl"] = ""
+            if vid and not _is_valid_asset(vid):
+                test["videoUrl"] = ""
 
     # 3. Validate bugs
     for bug in state.get("bugs", []):
         if isinstance(bug, dict):
             scr = bug.get("screenshot")
-            if scr:
-                disk_file = public_dir / scr.lstrip("/\\")
-                if not disk_file.exists():
-                    bug["screenshot"] = ""
+            if scr and not _is_valid_asset(scr):
+                bug["screenshot"] = ""
             vid = bug.get("videoUrl")
-            if vid:
-                disk_file = public_dir / vid.lstrip("/\\")
-                if not disk_file.exists():
-                    bug["videoUrl"] = ""
+            if vid and not _is_valid_asset(vid):
+                bug["videoUrl"] = ""
             ev = bug.get("evidence")
             if isinstance(ev, dict):
                 ev_scr = ev.get("screenshot")
-                if ev_scr:
-                    disk_file = public_dir / ev_scr.lstrip("/\\")
-                    if not disk_file.exists():
-                        ev["screenshot"] = ""
+                if ev_scr and not _is_valid_asset(ev_scr):
+                    ev["screenshot"] = ""
                 ev_vid = ev.get("video")
-                if ev_vid:
-                    disk_file = public_dir / ev_vid.lstrip("/\\")
-                    if not disk_file.exists():
-                        ev["video"] = ""
+                if ev_vid and not _is_valid_asset(ev_vid):
+                    ev["video"] = ""
 
 
 def ingest_report_into_state(
@@ -1920,7 +1950,11 @@ def ingest_report_into_state(
     else:
         try:
             state = json.loads(state_file.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            print(
+                f"[TobiTests Bridge] WARNING: Corrupt state JSON at {state_file} ({exc}); falling back to clean state.",
+                file=sys.stderr,
+            )
             state = clean_state
 
     resolved_scope = audit_scope or state.get("auditScope") or state.get("project", {}).get("auditScope") or "fullstack"
@@ -2098,10 +2132,13 @@ def ingest_report_into_state(
             "elapsedTime": dur_str,
             "steps": live_steps,
             "videoUrl": first_video,
-            "telemetryLogs": [
-                {"time": now_ar, "level": "ACTION", "message": f"Playwright completó {total_count} pruebas ({passed_count} pasadas, {failed_count} fallidas)", "source": "PLAYWRIGHT"},
-                {"time": now_ar, "level": "ACTION", "message": evidence_msg, "source": "PLAYWRIGHT"},
-            ] + state.get("liveRun", {}).get("telemetryLogs", []),
+            "telemetryLogs": (
+                [
+                    {"time": now_ar, "level": "ACTION", "message": f"Playwright completó {total_count} pruebas ({passed_count} pasadas, {failed_count} fallidas)", "source": "PLAYWRIGHT"},
+                    {"time": now_ar, "level": "ACTION", "message": evidence_msg, "source": "PLAYWRIGHT"},
+                ]
+                + state.get("liveRun", {}).get("telemetryLogs", [])
+            )[:200],
         }
 
         # Auto-generación / actualización de bugs borrador para tests fallidos
@@ -2155,9 +2192,11 @@ def ingest_report_into_state(
                     break
 
             if found_idx >= 0:
-                existing_id = existing_bugs[found_idx].get("id") or f"BUG-AUTO-{next_auto_num:02d}"
-                updated_bug = synthesize_draft_bug(t, run_id, existing_id, repo_root=repo_root)
-                existing_bugs[found_idx] = updated_bug
+                existing_bug = existing_bugs[found_idx]
+                if existing_bug.get("autoGenerated") is True and existing_bug.get("status") not in ("Resolved", "Closed"):
+                    existing_id = existing_bug.get("id") or f"BUG-AUTO-{next_auto_num:02d}"
+                    updated_bug = synthesize_draft_bug(t, run_id, existing_id, repo_root=repo_root)
+                    existing_bugs[found_idx] = updated_bug
             else:
                 new_id = f"BUG-AUTO-{next_auto_num:02d}"
                 next_auto_num += 1
@@ -2180,11 +2219,6 @@ def ingest_report_into_state(
 
     _prune_old_evidence(repo_root, [r.get("id", "") for r in state.get("runs", [])])
 
-    if project_slug in ("tobitests", "tobi"):
-        src_state = repo_root / "web" / "src" / "data" / "tobi-state.json"
-        if src_state.exists():
-            atomic_write_json(src_state, state)
-
     generate_agent_digest(repo_root, project_slug, state)
 
     return state_file
@@ -2196,6 +2230,7 @@ def heal_fragile_selectors(
     apply_changes: bool = False,
 ) -> List[Dict[str, Any]]:
     """Analiza y opcionalmente auto-cura selectores frágiles en archivos .spec.ts."""
+    resolved_root = repo_root.resolve()
     healed: List[Dict[str, Any]] = []
     for bug in bugs:
         if not isinstance(bug, dict):
@@ -2209,9 +2244,30 @@ def heal_fragile_selectors(
         if not isinstance(candidate, dict):
             continue
 
-        broken = str(candidate.get("brokenLocator") or "").strip()
+        if "fragileSelector" in candidate:
+            raw_broken = candidate.get("fragileSelector")
+        elif "brokenLocator" in candidate:
+            print(
+                f"[TobiTests Bridge] DEPRECATION: bug '{bug.get('id', '')}' uses legacy healingCandidate.brokenLocator; migrate to fragileSelector.",
+                file=sys.stderr,
+            )
+            raw_broken = candidate.get("brokenLocator")
+        else:
+            raw_broken = ""
+
+        if "autoHealable" in candidate:
+            can_heal = bool(candidate.get("autoHealable"))
+        elif "canAutoHeal" in candidate:
+            print(
+                f"[TobiTests Bridge] DEPRECATION: bug '{bug.get('id', '')}' uses legacy healingCandidate.canAutoHeal; migrate to autoHealable.",
+                file=sys.stderr,
+            )
+            can_heal = bool(candidate.get("canAutoHeal"))
+        else:
+            can_heal = False
+
+        broken = str(raw_broken or "").strip()
         suggested = str(candidate.get("suggestedLocator") or "").strip()
-        can_heal = bool(candidate.get("canAutoHeal"))
         if not broken or not suggested or not can_heal:
             continue
 
@@ -2219,17 +2275,36 @@ def heal_fragile_selectors(
         section = str(bug.get("section") or "").strip()
         candidate_paths: List[Path] = []
         if rc_file:
-            candidate_paths.append(repo_root / rc_file)
-            candidate_paths.append(repo_root / "specs" / Path(rc_file).name)
+            candidate_paths.append(resolved_root / rc_file)
+            candidate_paths.append(resolved_root / "specs" / Path(rc_file).name)
         if section:
-            candidate_paths.append(repo_root / "specs" / section)
-            candidate_paths.append(repo_root / "specs" / Path(section).name)
+            candidate_paths.append(resolved_root / "specs" / section)
+            candidate_paths.append(resolved_root / "specs" / Path(section).name)
 
-        spec_path: Optional[Path] = next((p for p in candidate_paths if p.is_file()), None)
+        spec_path: Optional[Path] = None
+        escaped_attempt = False
+        for cp in candidate_paths:
+            try:
+                resolved_cp = cp.resolve()
+                resolved_cp.relative_to(resolved_root)
+            except (ValueError, OSError):
+                escaped_attempt = True
+                continue
+            if resolved_cp.suffix == ".ts" and resolved_cp.is_file():
+                spec_path = resolved_cp
+                break
+
+        if spec_path is None and escaped_attempt:
+            print(
+                f"[TobiTests Bridge] WARNING: skipping out-of-root spec path for bug '{bug.get('id', '')}': {rc_file or section}",
+                file=sys.stderr,
+            )
+            continue
+
         entry: Dict[str, Any] = {
             "bugId": bug.get("id", ""),
-            "specFile": str(spec_path.relative_to(repo_root).as_posix()) if spec_path else rc_file or section,
-            "brokenLocator": broken,
+            "specFile": str(spec_path.relative_to(resolved_root).as_posix()) if spec_path else rc_file or section,
+            "fragileSelector": broken,
             "suggestedLocator": suggested,
             "applied": False,
         }
@@ -2240,15 +2315,14 @@ def heal_fragile_selectors(
                 (f"locator('{broken}')", suggested),
                 (f'locator("{broken}")', suggested),
                 (f"locator(`{broken}`)", suggested),
-                (broken, suggested),
             ]
             matched_old: Optional[str] = None
             for old_str, new_str in patterns:
                 if old_str in content:
                     matched_old = old_str
                     if apply_changes:
-                        updated_content = content.replace(old_str, new_str)
-                        spec_path.write_text(updated_content, encoding="utf-8")
+                        updated_content = content.replace(old_str, new_str, 1)
+                        atomic_write_text(spec_path, updated_content)
                         entry["applied"] = True
                         entry["replaced"] = old_str
                     break
@@ -2260,13 +2334,8 @@ def heal_fragile_selectors(
     return healed
 
 
-def generate_agent_digest(
-    repo_root: Path,
-    project_slug: str,
-    state: Dict[str, Any],
-) -> Path:
-    """Genera workspaces/<project_slug>/agent-digest.json (< 2-4 KB) para consumo ultra-compacto de agentes IA."""
-    digest_path = repo_root / "workspaces" / project_slug / "agent-digest.json"
+def build_agent_digest(project_slug: str, state: Dict[str, Any]) -> Dict[str, Any]:
+    """Builds the canonical v2.0.0 agent-digest payload in memory (<= 8 KB worst case)."""
     now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     runs = state.get("runs") if isinstance(state.get("runs"), list) else []
@@ -2315,11 +2384,11 @@ def generate_agent_digest(
     if isinstance(nodes, list):
         for n in nodes:
             if isinstance(n, dict) and int(n.get("testsCount", 0) or 0) == 0:
-                r = str(n.get("route") or n.get("id") or "")
+                r = str(n.get("route") or n.get("id") or "")[:80]
                 if r and r not in untested_routes:
                     untested_routes.append(r)
 
-    digest_payload: Dict[str, Any] = {
+    return {
         "schemaVersion": "2.0.0",
         "generatedAt": now_iso,
         "project": project_slug,
@@ -2339,6 +2408,15 @@ def generate_agent_digest(
         "untestedRoutes": untested_routes[:15],
     }
 
+
+def generate_agent_digest(
+    repo_root: Path,
+    project_slug: str,
+    state: Dict[str, Any],
+) -> Path:
+    """Genera workspaces/<project_slug>/agent-digest.json (<= 8 KB) para consumo compacto de agentes IA."""
+    digest_path = repo_root / "workspaces" / project_slug / "agent-digest.json"
+    digest_payload = build_agent_digest(project_slug, state)
     atomic_write_json(digest_path, digest_payload)
     return digest_path
 
@@ -2410,7 +2488,11 @@ def transition_blackboard_to_standup(
     return live_path
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def run_audit_and_ingest(
+    argv: Optional[List[str]] = None,
+    *,
+    redirect_child_stdout_to_stderr: bool = False,
+) -> Dict[str, Any]:
     parser = argparse.ArgumentParser(
         prog="ingest_playwright_results",
         description="TobiTests Automatic Playwright -> UI JSON Bridge & Evidence Ingestor",
@@ -2468,12 +2550,53 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    result: Dict[str, Any] = {
+        "exitCode": 0,
+        "playwrightExitCode": None,
+        "hasFailures": False,
+        "healingWarnings": [],
+        "stateFile": None,
+        "liveFile": None,
+        "screenshots": 0,
+        "videos": 0,
+    }
+
     _parent = Path(__file__).resolve().parent.parent
     _default_root = _parent if (_parent / "playwright.config.ts").is_file() else Path.cwd().resolve()
     repo_root = Path(args.repo).resolve() if args.repo else _default_root
     project_slug = slugify(args.project)
     report_arg = Path(args.report)
     report_path = report_arg if report_arg.is_absolute() else (repo_root / report_arg)
+
+    if args.spec:
+        raw_spec = str(args.spec).strip()
+        if "\x00" in raw_spec or raw_spec.startswith("-") or not raw_spec.endswith(".spec.ts"):
+            print(
+                f"[TobiTests Bridge] ERROR (code 2): Invalid --spec argument: {raw_spec}",
+                file=sys.stderr,
+            )
+            result["exitCode"] = 2
+            return result
+        allowed_spec_dirs = [
+            (repo_root / "specs").resolve(),
+            (repo_root / "workspaces" / project_slug / "specs").resolve(),
+        ]
+        spec_candidate = (repo_root / raw_spec).resolve()
+        contained = False
+        for base in allowed_spec_dirs:
+            try:
+                spec_candidate.relative_to(base)
+                contained = True
+                break
+            except ValueError:
+                continue
+        if not contained:
+            print(
+                f"[TobiTests Bridge] ERROR (code 2): --spec path escapes allowed specs/ directories: {raw_spec}",
+                file=sys.stderr,
+            )
+            result["exitCode"] = 2
+            return result
 
     started = time.time()
     if args.run_playwright:
@@ -2496,31 +2619,77 @@ def main(argv: Optional[List[str]] = None) -> int:
                     f"[TobiTests Bridge] ERROR (code 4): app no responde en {target_url}; levantala o usá --skip-preflight",
                     file=sys.stderr,
                 )
-                return 4
+                result["exitCode"] = 4
+                return result
+
+        npx_bin = shutil.which("npx")
+        if not npx_bin:
+            print(
+                "[TobiTests Bridge] ERROR (code 2): 'npx' executable not found on PATH",
+                file=sys.stderr,
+            )
+            result["exitCode"] = 2
+            return result
 
         env = {**os.environ, "TOBI_PROJECT": project_slug}
         if "TARGET_URL" not in env and target_url:
             env["TARGET_URL"] = target_url
 
-        cmd = ["npx", "playwright", "test"]
+        cmd = [npx_bin, "playwright", "test"]
         if args.spec:
-            cmd.append(args.spec)
+            cmd.append(str(args.spec).strip())
         print(f"[TobiTests Bridge] Running Playwright CLI: {' '.join(cmd)}")
-        proc = subprocess.run(cmd, cwd=str(repo_root), env=env, shell=(os.name == "nt"))
+        if redirect_child_stdout_to_stderr:
+            stderr_has_fd = False
+            try:
+                sys.stderr.fileno()
+                stderr_has_fd = True
+            except (io.UnsupportedOperation, AttributeError, ValueError):
+                stderr_has_fd = False
+            if stderr_has_fd:
+                proc = subprocess.run(
+                    cmd,
+                    cwd=str(repo_root),
+                    env=env,
+                    shell=False,
+                    stdout=sys.stderr,
+                    stderr=sys.stderr,
+                )
+            else:
+                proc = subprocess.run(
+                    cmd,
+                    cwd=str(repo_root),
+                    env=env,
+                    shell=False,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                if proc.stdout:
+                    sys.stderr.write(proc.stdout)
+                if proc.stderr:
+                    sys.stderr.write(proc.stderr)
+        else:
+            proc = subprocess.run(cmd, cwd=str(repo_root), env=env, shell=False)
+
+        result["playwrightExitCode"] = proc.returncode
+        result["hasFailures"] = proc.returncode != 0
         print(f"[TobiTests Bridge] Playwright exited with code {proc.returncode} (proceeding with ingestion)")
         if not report_path.exists() or report_path.stat().st_mtime < started - 1:
             print(
                 f"[TobiTests Bridge] ERROR (code 2): Report {report_path} is missing or stale after playwright execution",
                 file=sys.stderr,
             )
-            return 2
+            result["exitCode"] = 2
+            return result
     else:
         if not report_path.exists():
             print(
                 f"[TobiTests Bridge] ERROR (code 2): Report {report_path} not found",
                 file=sys.stderr,
             )
-            return 2
+            result["exitCode"] = 2
+            return result
 
     try:
         screenshots: List[str] = []
@@ -2537,7 +2706,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         live_path = transition_blackboard_to_standup(repo_root, project_slug, audit_scope=args.scope)
     except IngestError as e:
         print(f"[TobiTests Bridge] ERROR (code {e.code}): {e}", file=sys.stderr)
-        return e.code
+        result["exitCode"] = e.code
+        return result
 
     if args.heal_specs and state_file.exists():
         try:
@@ -2547,7 +2717,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             if applied_count > 0:
                 print(f"[TobiTests Bridge] Self-Healed specs     : {applied_count} selector(s) updated")
         except Exception as exc:
-            print(f"[TobiTests Bridge] WARNING: self-healing error: {exc}", file=sys.stderr)
+            warning_msg = f"self-healing error: {exc}"
+            result["healingWarnings"].append(warning_msg)
+            print(f"[TobiTests Bridge] WARNING: {warning_msg}", file=sys.stderr)
+
+    result["stateFile"] = str(state_file.relative_to(repo_root).as_posix())
+    result["liveFile"] = str(live_path.relative_to(repo_root).as_posix())
+    result["screenshots"] = len(screenshots)
+    result["videos"] = len(videos)
 
     print(f"[TobiTests Bridge] Updated UI State JSON : {state_file.relative_to(repo_root)}")
     print(f"[TobiTests Bridge] Evidence linked       : {len(screenshots)} screenshots, {len(videos)} videos")
@@ -2558,7 +2735,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         if digest_file.exists():
             print(digest_file.read_text(encoding="utf-8"))
 
-    return 0
+    return result
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    return int(run_audit_and_ingest(argv)["exitCode"])
 
 
 if __name__ == "__main__":

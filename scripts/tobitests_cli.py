@@ -827,6 +827,23 @@ test.describe('{project_name} — {domain}', () => {{
 """
 
 
+PROTECTED_DEMO_SLUGS = {
+    "tobitests",
+    "tobi",
+    "vetconnect",
+    "vetconnect-demo",
+    "tobitests-self-audit",
+}
+
+
+def _get_ingest_module():
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import ingest_playwright_results as ing_mod
+    return ing_mod
+
+
 def generate_workspace_artifacts(
     repo_root: Path,
     project_name: str,
@@ -836,7 +853,12 @@ def generate_workspace_artifacts(
     audit_scope: str = "fullstack",
     force_clean: bool = False,
     synthesize_suites: bool = False,
+    allow_wipe_demo: bool = False,
 ) -> Tuple[Path, Path, Path]:
+    if project_slug in PROTECTED_DEMO_SLUGS and not allow_wipe_demo:
+        raise PermissionError(
+            f"Protected demo workspace '{project_slug}' cannot be overwritten without allow_wipe_demo=True."
+        )
     url = resolve_fastest_url(url)
     ws_dir = repo_root / "workspaces" / project_slug
     ws_dir.mkdir(parents=True, exist_ok=True)
@@ -1089,13 +1111,13 @@ test.describe('{project_name} — Autonomous E2E Audit & 3-Layer Oracles', () =>
     if not target_spec_file.exists() and not custom_spec_file.exists() and project_slug not in ("tobitests", "tobi"):
         target_spec_file.write_text(spec_content, encoding="utf-8")
 
-    # 3. Read real specs from disk (`specs/<slug>*.spec.ts` and `specs/custom-<slug>*.spec.ts`)
+    # 3. Read real specs from disk using delimiter-bounded matching
+    ing_mod = _get_ingest_module()
     found_spec_files: List[Path] = []
     if specs_dir.exists():
         for f in sorted(specs_dir.iterdir()):
-            if f.is_file() and f.name.endswith(".spec.ts"):
-                if f.name.startswith(f"{project_slug}") or f.name.startswith(f"custom-{project_slug}"):
-                    found_spec_files.append(f)
+            if f.is_file() and ing_mod.matches_project_spec(f.name, project_slug):
+                found_spec_files.append(f)
 
     specs_from_disk: List[Dict[str, Any]] = []
     for sf in found_spec_files:
@@ -1259,60 +1281,9 @@ test.describe('{project_name} — Autonomous E2E Audit & 3-Layer Oracles', () =>
         state_payload["liveRun"] = live_run
 
     atomic_write_json(target_state, state_payload)
-    if project_slug in ("tobitests", "tobi"):
-        src_state = repo_root / "web" / "src" / "data" / "tobi-state.json"
-        if src_state.exists():
-            atomic_write_json(src_state, state_payload)
 
-    # Generate compact agent-digest.json for low-token AI consumption
-    untested_routes = [
-        str(n.get("route") or n.get("id") or "")
-        for n in merged_nodes
-        if int(n.get("testsCount", 0) or 0) == 0 and (n.get("route") or n.get("id"))
-    ]
-    open_bugs_list = [
-        b for b in bugs
-        if isinstance(b, dict) and b.get("status") not in ("Resolved", "Closed")
-    ]
-    breakdown = {"PRODUCT_BUG": 0, "SELECTOR_FRAGILITY": 0, "ENV_DRIFT": 0}
-    actionable_bugs = []
-    for b in open_bugs_list:
-        diag = b.get("diagnostic") if isinstance(b.get("diagnostic"), dict) else {}
-        cat = str(b.get("failureCategory") or diag.get("failureCategory") or "PRODUCT_BUG")
-        breakdown[cat if cat in breakdown else "PRODUCT_BUG"] += 1
-        if len(actionable_bugs) < 10:
-            actionable_bugs.append({
-                "id": b.get("id", ""),
-                "title": str(b.get("title", ""))[:100],
-                "severity": b.get("severity", "high"),
-                "priority": b.get("priority", "P1"),
-                "failureCategory": cat,
-                "file": b.get("root_cause_file") or diag.get("affectedFile", ""),
-                "line": b.get("root_cause_line", 1),
-                "hypothesis": str(diag.get("whiteBoxHypothesis") or b.get("entonces") or "")[:180],
-                "fix": str(diag.get("recommendedFix") or "")[:180],
-            })
-
-    digest_payload = {
-        "schemaVersion": "2.0.0",
-        "generatedAt": now_iso,
-        "project": project_slug,
-        "url": url,
-        "auditScope": audit_scope,
-        "activeRun": metrics.get("activeRun", ""),
-        "summary": {
-            "passRate": metrics.get("passRate", "0%"),
-            "totalTests": int(metrics.get("totalTests", 0) or 0),
-            "passed": 0,
-            "failed": int(metrics.get("failedTests", 0) or 0),
-            "skipped": 0,
-            "openBugs": len(open_bugs_list),
-        },
-        "failureBreakdown": breakdown,
-        "actionableBugs": actionable_bugs,
-        "untestedRoutes": untested_routes[:15],
-    }
-    atomic_write_json(ws_dir / "agent-digest.json", digest_payload)
+    # Generate compact agent-digest.json via single-owner helper in ingest_playwright_results
+    _get_ingest_module().generate_agent_digest(repo_root, project_slug, state_payload)
 
     return prd_path, matrix_path, target_state
 
@@ -1398,14 +1369,23 @@ def update_blackboard(
         now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
         prev_orch = existing.get("orchestrationConfig", {})
+        eff_mode = mode if mode is not None else (prev_orch.get("mode") or "dual")
         eff_primary = primary_agent or prev_orch.get("primaryAgent") or "antigravity"
-        eff_secondary = secondary_agent or prev_orch.get("secondaryAgent") or "opencode"
-        eff_mode = mode or prev_orch.get("mode") or "dual"
+        if eff_mode == "single":
+            eff_secondary = None
+            did_swap = False
+        else:
+            eff_secondary = secondary_agent or prev_orch.get("secondaryAgent") or "opencode"
+            if swap_agents:
+                eff_primary, eff_secondary = eff_secondary, eff_primary
+                did_swap = True
+            else:
+                did_swap = False
 
-        if swap_agents:
-            eff_primary, eff_secondary = eff_secondary, eff_primary
-
-        resolved_orchestrator = orchestrator or existing.get("activeOrchestrator") or eff_primary
+        if did_swap and not orchestrator:
+            resolved_orchestrator = eff_primary
+        else:
+            resolved_orchestrator = orchestrator or existing.get("activeOrchestrator") or eff_primary
 
         meta = BLACKBOARD_STATE_META.get(resolved_status, BLACKBOARD_STATE_META["idle"])
         next_step_idx = int(existing.get("stepIndex", 68)) + 1
@@ -1422,6 +1402,9 @@ def update_blackboard(
             },
         )
 
+        handoff_ready = False if eff_mode == "single" else resolved_status in ("standup_meeting", "writing_specs")
+        runner_label = eff_secondary if eff_secondary is not None else "none (solo mode)"
+
         payload = dict(existing)
         payload.update({
             "conversationId": existing.get("conversationId", "local-agent-session"),
@@ -1435,12 +1418,12 @@ def update_blackboard(
             "icon": meta["icon"],
             "timeLabel": f"{meta['timeLabel']} · Paso {resolved_step}/8",
             "thoughtSnippet": (
-                f"Dual Co-Orchestration active for '{resolved_project}' (scope='{resolved_scope}', step={resolved_step}/8). "
-                f"Primary Lead: {eff_primary}, Runner: {eff_secondary}, State: {resolved_status}."
+                f"Co-Orchestration active for '{resolved_project}' (mode='{eff_mode}', scope='{resolved_scope}', step={resolved_step}/8). "
+                f"Primary Lead: {eff_primary}, Runner: {runner_label}, State: {resolved_status}."
             ),
             "blackboardState": resolved_status,
             "activeOrchestrator": resolved_orchestrator,
-            "handoffReady": resolved_status in ("standup_meeting", "writing_specs"),
+            "handoffReady": handoff_ready,
             "currentPipelineStep": resolved_step,
             "pipelineStepName": PIPELINE_STEPS.get(resolved_step, "Co-Orquestación"),
             "activeProject": resolved_project,
@@ -1451,7 +1434,7 @@ def update_blackboard(
                 "secondaryAgent": eff_secondary,
                 "mode": eff_mode,
                 "detectedAgents": detect_environment_agents(repo_root),
-                "lastRoleSwap": now_iso if swap_agents else prev_orch.get("lastRoleSwap"),
+                "lastRoleSwap": now_iso if did_swap else prev_orch.get("lastRoleSwap"),
             },
             "agentStates": meta.get("agents", {}),
             "history": history[:12],
@@ -1598,7 +1581,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not resolved_url:
             resolved_url = existing_data.get("project", {}).get("url") or "http://localhost:3000"
 
-        is_protected_demo = project_slug in {"tobitests", "tobi", "vetconnect", "vetconnect-demo", "tobitests-self-audit"}
+        is_protected_demo = project_slug in PROTECTED_DEMO_SLUGS
         if is_protected_demo and args.force and not args.wipe_demo:
             print(
                 f"[TobiTests CLI] ERROR: Refusing to overwrite protected demo '{project_slug}' without --wipe-demo flag.",
@@ -1609,16 +1592,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         should_generate = (args.force and args.wipe_demo) if is_protected_demo else True
         if should_generate:
             had_existing = existing_state.exists() and not args.force
-            prd_path, matrix_path, state_file = generate_workspace_artifacts(
-                repo_root=repo_root,
-                project_name=args.project,
-                project_slug=project_slug,
-                url=resolved_url,
-                target_repo=args.repo,
-                audit_scope=resolved_scope,
-                force_clean=args.force,
-                synthesize_suites=args.synthesize_suites,
-            )
+            try:
+                prd_path, matrix_path, state_file = generate_workspace_artifacts(
+                    repo_root=repo_root,
+                    project_name=args.project,
+                    project_slug=project_slug,
+                    url=resolved_url,
+                    target_repo=args.repo,
+                    audit_scope=resolved_scope,
+                    force_clean=args.force,
+                    synthesize_suites=args.synthesize_suites,
+                    allow_wipe_demo=bool(args.wipe_demo),
+                )
+            except PermissionError as exc:
+                print(f"[TobiTests CLI] ERROR: {exc}", file=sys.stderr)
+                return 2
             mode_label = "Incrementally merged" if had_existing else "Initialized"
             print(f"[TobiTests CLI] Workspace {mode_label} (scope={resolved_scope}): workspaces/{project_slug}/")
             print(f"  -> Step 3 Normalized PRD : {prd_path.relative_to(repo_root)}")

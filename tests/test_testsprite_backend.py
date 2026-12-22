@@ -37,8 +37,8 @@ def test_classify_failure_taxonomy():
     res_sel = ing.classify_failure(sel_test)
     assert res_sel["category"] == "SELECTOR_FRAGILITY"
     assert res_sel["healingCandidate"] is not None
-    assert res_sel["healingCandidate"]["brokenLocator"] == "button.btn-old"
-    assert res_sel["healingCandidate"]["canAutoHeal"] is True
+    assert res_sel["healingCandidate"]["fragileSelector"] == "button.btn-old"
+    assert res_sel["healingCandidate"]["autoHealable"] is True
 
     # 3. PRODUCT_BUG (pageerror o HTTP 500 -> critical / P0)
     prod_page_err = {
@@ -136,10 +136,65 @@ def test_heal_fragile_selectors_patches_spec_file(tmp_path):
     healed = ing.heal_fragile_selectors(tmp_path, [bug], apply_changes=True)
     assert len(healed) == 1
     assert healed[0]["applied"] is True
+    assert healed[0]["fragileSelector"] == "button.btn-old"
 
     patched_code = spec_file.read_text(encoding="utf-8")
     assert "locator('button.btn-old')" not in patched_code
     assert healed[0]["suggestedLocator"] in patched_code
+
+
+def test_heal_fragile_selectors_legacy_alias_respects_explicit_false(tmp_path, capsys):
+    """Legacy brokenLocator/canAutoHeal aliases work, while explicit autoHealable=False is respected."""
+    specs_dir = tmp_path / "specs"
+    specs_dir.mkdir(parents=True, exist_ok=True)
+    spec_file = specs_dir / "legacy.spec.ts"
+    spec_file.write_text(
+        "import { test } from '@playwright/test';\n"
+        "test('legacy', async ({ page }) => {\n"
+        "  await page.locator('button.legacy-one').click();\n"
+        "  await page.locator('button.legacy-two').click();\n"
+        "});\n",
+        encoding="utf-8",
+    )
+
+    bugs = [
+        {
+            "id": "BUG-LEGACY-1",
+            "failureCategory": "SELECTOR_FRAGILITY",
+            "root_cause_file": "specs/legacy.spec.ts",
+            "diagnostic": {
+                "healingCandidate": {
+                    "brokenLocator": "button.legacy-one",
+                    "suggestedLocator": "getByRole('button', { name: /one/i })",
+                    "canAutoHeal": True,
+                }
+            },
+        },
+        {
+            "id": "BUG-LEGACY-2",
+            "failureCategory": "SELECTOR_FRAGILITY",
+            "root_cause_file": "specs/legacy.spec.ts",
+            "diagnostic": {
+                "healingCandidate": {
+                    "fragileSelector": "button.legacy-two",
+                    "suggestedLocator": "getByRole('button', { name: /two/i })",
+                    "autoHealable": False,
+                    "canAutoHeal": True,
+                }
+            },
+        },
+    ]
+
+    healed = ing.heal_fragile_selectors(tmp_path, bugs, apply_changes=True)
+    captured = capsys.readouterr()
+    assert "DEPRECATION" in captured.err
+    assert len(healed) == 1
+    assert healed[0]["bugId"] == "BUG-LEGACY-1"
+    assert healed[0]["fragileSelector"] == "button.legacy-one"
+    assert healed[0]["applied"] is True
+    patched = spec_file.read_text(encoding="utf-8")
+    assert "getByRole('button', { name: /one/i })" in patched
+    assert "locator('button.legacy-two')" in patched
 
 
 def test_nextjs_app_router_api_routes_and_schemas_detected(tmp_path):
