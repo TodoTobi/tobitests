@@ -912,6 +912,12 @@ export function useTobiState() {
   const [discoveredProjects, setDiscoveredProjects] = useState<ProjectOption[]>([]);
   const [scopeMap, setScopeMap] = useState<Record<string, AuditScope>>(() => getSavedScopeMap());
 
+  const deletedProjectsRef = useRef(deletedProjects);
+  deletedProjectsRef.current = deletedProjects;
+  const customProjectsRef = useRef(customProjects);
+  customProjectsRef.current = customProjects;
+  const stateRef = useRef<TobiState | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     fetch("/api/projects")
@@ -921,15 +927,13 @@ export function useTobiState() {
         const diskProjects = data.projects as ProjectOption[];
         setDiscoveredProjects(diskProjects);
         const diskIds = new Set(diskProjects.map((p) => p.id));
-        setDeletedProjects((prev) => {
-          const next = prev.filter((id) => !diskIds.has(id));
-          if (next.length !== prev.length) {
-            try {
-              localStorage.setItem("tobitests_deleted_projects", JSON.stringify(next));
-            } catch (e) {}
-          }
-          return next;
-        });
+        const nextDeleted = deletedProjectsRef.current.filter((id) => !diskIds.has(id));
+        if (nextDeleted.length !== deletedProjectsRef.current.length) {
+          setDeletedProjects(nextDeleted);
+          try {
+            localStorage.setItem("tobitests_deleted_projects", JSON.stringify(nextDeleted));
+          } catch {}
+        }
       })
       .catch(() => {});
     return () => {
@@ -1053,19 +1057,23 @@ export function useTobiState() {
     antigravityLive?.auditScope ||
     "fullstack";
 
+  stateRef.current = state;
+
   const setAuditScope = useCallback((nextScope: AuditScope) => {
     saveScopeForProject(activeProjectId, nextScope);
     setScopeMap((prev) => ({ ...prev, [activeProjectId]: nextScope }));
 
-    setState((prev) => {
+    const currentState = stateRef.current;
+    if (currentState) {
       const updatedState: TobiState = {
-        ...prev,
+        ...currentState,
         auditScope: nextScope,
         project: {
-          ...prev.project,
+          ...currentState.project,
           auditScope: nextScope,
         },
       };
+      setState(updatedState);
       if (activeProjectId.startsWith("custom-")) {
         try {
           localStorage.setItem(`tobitests_state_${activeProjectId}`, JSON.stringify(updatedState));
@@ -1073,20 +1081,19 @@ export function useTobiState() {
           const customStates = customStatesRaw ? JSON.parse(customStatesRaw) : {};
           customStates[activeProjectId] = updatedState;
           localStorage.setItem("tobitests_custom_states_v1", JSON.stringify(customStates));
-        } catch (e) {}
+        } catch {}
       }
-      return updatedState;
-    });
+    }
 
     if (activeProjectId.startsWith("custom-")) {
-      setCustomProjects((prev) => {
-        const nextList = prev.map((p) => (p.id === activeProjectId ? { ...p, auditScope: nextScope } : p));
-        try {
-          localStorage.setItem("tobitests_custom_projects", JSON.stringify(nextList));
-          localStorage.setItem("tobitests_projects_v1", JSON.stringify(nextList));
-        } catch (e) {}
-        return nextList;
-      });
+      const nextList = customProjectsRef.current.map((p) =>
+        p.id === activeProjectId ? { ...p, auditScope: nextScope } : p
+      );
+      setCustomProjects(nextList);
+      try {
+        localStorage.setItem("tobitests_custom_projects", JSON.stringify(nextList));
+        localStorage.setItem("tobitests_projects_v1", JSON.stringify(nextList));
+      } catch {}
     }
 
     setAntigravityLive((prev) => (prev ? { ...prev, auditScope: nextScope } : prev));
@@ -1097,7 +1104,7 @@ export function useTobiState() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ project: activeProjectId, auditScope: nextScope }),
       }).catch(() => {});
-    } catch (e) {}
+    } catch {}
   }, [activeProjectId]);
 
   const [orchestrationConfig, setOrchestrationConfig] = useState<OrchestrationConfig>(() => getSavedOrchestrationConfig());
@@ -1733,7 +1740,7 @@ export function useTobiState() {
     let defaultOut: string[];
 
     if (isTobi) {
-      defaultIn = [bug.diagnostic?.affectedFile || "web/src/components/OfficeView.tsx", "web/src/data/tobi-state.json"];
+      defaultIn = [bug.diagnostic?.affectedFile || "web/src/components/OfficeView.tsx", "web/public/data/tobitests-state.json"];
       defaultOut = ["useAgentMotion.ts", "OfficeScene.tsx", "JourneyCanvas.tsx"];
     } else if (isVet) {
       defaultIn = [bug.diagnostic?.affectedFile || "web/src/pages/ClientApp.tsx"];

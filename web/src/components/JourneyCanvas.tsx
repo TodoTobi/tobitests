@@ -413,7 +413,7 @@ function getTestTouchedNodeIds(test: any): string[] {
   const name = (test.name || "").toLowerCase();
 
   if (isApiTestItem(test)) {
-    return ["api-health", "api-state-rbac", "live-run"];
+    return ["api-live-contract", "api-state-rbac", "live-run"];
   }
   if (spec.includes("office") || name.includes("oficina")) {
     if (test.status === "Failed" || name.includes("divergencia") || name.includes("bug-01")) {
@@ -578,22 +578,6 @@ export function JourneyCanvas({ tobi, antigravityLive: propLive, navigate, onIns
   }, [activeTest, selectedEdge, selectedNodeId]);
 
   const dynamicNodes = useMemo(() => {
-    const failedOffice = testsList.filter(
-      (t) => (t.spec?.includes("office") || t.name?.includes("TC-OFFICE")) && t.status === "Failed"
-    ).length;
-    const failedBugs = testsList.filter(
-      (t) =>
-        (t.spec?.includes("bugs") ||
-          t.spec?.includes("appointments") ||
-          t.name?.includes("TC-BUGS") ||
-          t.name?.includes("TC-MSG")) &&
-        t.status === "Failed"
-    ).length;
-    const openBugs = (tobi.state.bugs || []).filter(
-      (b) => b.status !== "Resolved" && b.status !== "Closed"
-    ).length;
-    const skippedOrBlocked = (run as any).skipped || 0;
-
     if (tobi.activeProjectId !== "tobitests") {
       if (testsList.length === 0) {
         return [
@@ -889,7 +873,7 @@ export function JourneyCanvas({ tobi, antigravityLive: propLive, navigate, onIns
       return nodeMap[selectedNodeId];
     }
     if (activeScope === "backend") {
-      return nodeMap["api-health"] || dynamicNodes[0];
+      return nodeMap["api-live-contract"] || dynamicNodes[0];
     }
     const bState = liveTelemetry?.blackboardState || "idle";
     if (bState === "writing_specs" && nodeMap["specs"]) return nodeMap["specs"];

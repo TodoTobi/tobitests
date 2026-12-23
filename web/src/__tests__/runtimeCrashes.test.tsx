@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BugDetailPage, RunDetailPage, SuitesPage } from '../App';
 import { useAgentMotion } from '../components/useAgentMotion';
 import { TestDetailModal } from '../components/TestDetailModal';
+import { OfficeView } from '../components/OfficeView';
+import { Badge, Button, Icon, PageHeading } from '../views/shared';
 import type { OfficeAgent } from '../hooks/useTobiState';
 
 function makeMinimalTobi(overrides?: Record<string, unknown>) {
@@ -54,6 +56,7 @@ function makeMinimalTobi(overrides?: Record<string, unknown>) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -182,5 +185,75 @@ describe('runtime crash regressions', () => {
     fireEvent.click(mcpCopyBtn);
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText.mock.calls[0][0]).toContain('{"project":"custom-shop","apply":true}');
+  });
+
+  it('TestDetailModal renders derived custom project name instead of hardcoded VetConnect', () => {
+    render(
+      <TestDetailModal
+        projectSlug="custom-shop"
+        projectUrl="http://localhost:4100"
+        onClose={vi.fn()}
+        test={{
+          name: 'TC-HOME-1: renders catalog',
+          spec: 'custom-shop.spec.ts',
+          status: 'Passed',
+          duration: '0.4s',
+          steps: [],
+        }}
+      />,
+    );
+
+    expect(screen.getByText(/Shop · http:\/\/localhost:4100 · custom-shop\.spec\.ts/)).toBeInTheDocument();
+    expect(screen.queryByText(/VetConnect/i)).not.toBeInTheDocument();
+  });
+
+  it('OfficeView clears pending simulation timeouts on unmount without throwing', () => {
+    vi.useFakeTimers();
+    const clearTimeoutSpy = vi.spyOn(window, 'clearTimeout');
+    const setAllAgentsMode = vi.fn();
+    const toggleAgentStatus = vi.fn();
+    const agent: OfficeAgent = {
+      id: 'orchestrator',
+      initials: 'OR',
+      name: 'Antigravity',
+      role: 'Lead',
+      employment: 'Desk',
+      status: 'working',
+      activity: 'desk',
+      bubble: 'hi',
+      idleBubble: 'idle',
+      task: 'task',
+      mcp: 'mcp',
+      tone: 'agent',
+      run: '#RUN-1',
+    };
+    const tobi = makeMinimalTobi({
+      setAllAgentsMode,
+      toggleAgentStatus,
+      antigravityLive: null,
+      state: {
+        ...makeMinimalTobi().state,
+        officeAgents: [agent],
+      },
+    });
+
+    const { unmount } = render(
+      <OfficeView
+        navigate={vi.fn()}
+        tobi={tobi}
+        Badge={Badge}
+        Button={Button}
+        Icon={Icon}
+        PageHeading={PageHeading}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /simular flujo e2e completo/i }));
+    clearTimeoutSpy.mockClear();
+
+    unmount();
+
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+    expect(() => vi.runAllTimers()).not.toThrow();
   });
 });

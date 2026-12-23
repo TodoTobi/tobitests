@@ -150,10 +150,31 @@ export function TestDetailModal({ test, onClose, onRunTest, onCreateBug, onTrigg
       (currentTest.spec?.includes("office") && b.id === "BUG-01")
   );
 
-  // Derive readable module name from spec file
-  const isTobi = currentTest.spec.includes("tobi");
-  const moduleLabel = currentTest.spec.replace("vetconnect-", "").replace("tobitests-", "").replace(".spec.ts", "").toUpperCase();
-  const projectName = isTobi ? "TobiTests" : "VetConnect";
+  // Derive readable module name and dynamic project label from active slug/spec
+  const normalizedSlug = (projectSlug || "").toLowerCase().replace(/^custom-/, "");
+  const isTobi =
+    normalizedSlug === "tobitests" ||
+    normalizedSlug === "tobi" ||
+    (!normalizedSlug && currentTest.spec.includes("tobi"));
+  const isVet =
+    normalizedSlug === "vetconnect" ||
+    normalizedSlug === "vetconnect-demo" ||
+    (!normalizedSlug && currentTest.spec.includes("vetconnect"));
+  const moduleLabel = currentTest.spec
+    .replace("vetconnect-", "")
+    .replace("tobitests-", "")
+    .replace(/^custom-/, "")
+    .replace(".spec.ts", "")
+    .toUpperCase();
+  const projectName = isTobi
+    ? "TobiTests"
+    : isVet
+    ? "VetConnect"
+    : (normalizedSlug || currentTest.spec.replace(".spec.ts", ""))
+        .split(/[-_]+/)
+        .filter(Boolean)
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(" ") || "Project";
 
   const failureCategory = existingBug
     ? inferFailureCategory(existingBug)

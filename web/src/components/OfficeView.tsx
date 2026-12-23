@@ -51,6 +51,16 @@ export function OfficeView({ navigate, tobi, Badge, Button, Icon, PageHeading }:
   const [terminalFilter, setTerminalFilter] = useState<"all" | "agent" | "mcp" | "subagent" | "warn">("all");
   const [isSimulating, setIsSimulating] = useState(false);
   const [simulationStep, setSimulationStep] = useState(0);
+  const simTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const timerId of simTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      simTimersRef.current = [];
+    };
+  }, []);
 
   // Pan & Zoom and Standup States (inspired by Claw3D & interactive studio)
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -289,24 +299,30 @@ export function OfficeView({ navigate, tobi, Badge, Button, Icon, PageHeading }:
           break;
       }
     } else {
+      const targetUrl = project.url || "http://localhost:5173";
+      const slugPrefix = (tobi.activeProjectId || project.name)
+        .toLowerCase()
+        .replace(/^custom-/, "")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/(^-|-$)/g, "") || "app";
       switch (agent.id) {
         case "orchestrator":
-          appendLog("ORCHESTRATOR", "Antigravity inició auditoría white-box de rutas en App.tsx", "accent");
+          appendLog("ORCHESTRATOR", `Antigravity inició auditoría white-box de rutas en ${project.name}`, "accent");
           break;
         case "explorer":
-          appendLog("EXPLORER", "Explorer QA: page.fill('input[type=email]', 'vet@vetconnect.com')", "success");
+          appendLog("EXPLORER", `Explorer QA: navegando flujos principales en ${targetUrl}`, "success");
           break;
         case "telemetry":
-          appendLog("DEVTOOLS_CDP", "Telemetry Auditor: capturando traza de red en /api/v1/auth/session", "info");
+          appendLog("DEVTOOLS_CDP", "Telemetry Auditor: capturando traza de red y consola vía Chrome CDP", "info");
           break;
         case "security":
-          appendLog("SECURITY", "RBAC Hunter: evaluando matriz de roles CLIENT vs VET vs ADMIN", "warn");
+          appendLog("SECURITY", "RBAC Hunter: evaluando matriz de permisos y rutas protegidas", "warn");
           break;
         case "writer":
-          appendLog("SPEC", "Spec Writer: compilando vetconnect-auth.spec.ts con 4 tests Playwright", "success");
+          appendLog("SPEC", `Spec Writer: compilando ${slugPrefix}.spec.ts con tests Playwright`, "success");
           break;
         case "opencode":
-          appendLog("OPENCODE", "OpenCode (DeepSeek v4.1): aplicando parche para saneamiento de props y estado en NestJS", "accent");
+          appendLog("OPENCODE", `OpenCode (DeepSeek v4.1): aplicando parche para saneamiento de estado en ${project.name}`, "accent");
           break;
       }
     }
@@ -314,12 +330,22 @@ export function OfficeView({ navigate, tobi, Badge, Button, Icon, PageHeading }:
 
   const runFullOfficeSimulation = () => {
     if (isSimulating) return;
+    for (const timerId of simTimersRef.current) {
+      window.clearTimeout(timerId);
+    }
+    simTimersRef.current = [];
     setIsSimulating(true);
     setSimulationStep(1);
     setBeat(0);
     tobi.setAllAgentsMode("working");
 
     const targetName = project.name;
+    const targetUrl = project.url || "http://localhost:5173";
+    const slugPrefix = (tobi.activeProjectId || targetName)
+      .toLowerCase()
+      .replace(/^custom-/, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "") || "app";
     appendLog("ORCHESTRATOR", `▶ SIMULACIÓN MULTI-AGENTE INICIADA: coordinando subagentes sobre ${targetName}`, "accent");
 
     const steps: Array<[number, number, () => void]> = isTobiProject ? [
@@ -330,15 +356,15 @@ export function OfficeView({ navigate, tobi, Badge, Button, Icon, PageHeading }:
       [9000, 6, () => { setSelectedId("orchestrator"); setBeat(0); appendLog("ORCHESTRATOR", "Paso 5: Orchestrator consolidó el reporte de calidad y detectó BUG-01", "warn"); }],
       [10800, 0, () => { setIsSimulating(false); setSelectedId("orchestrator"); tobi.setAllAgentsMode("idle"); appendLog("ORCHESTRATOR", `✓ SIMULACIÓN COMPLETADA: 83 pruebas aprobadas, 1 incidente documentado. Subagentes pasando a descanso.`, "accent"); }],
     ] : [
-      [1800, 2, () => { setSelectedId("explorer"); setBeat(1); appendLog("EXPLORER", "Paso 1: Explorer QA auditó el DOM inicial de http://localhost:5173/", "success"); }],
-      [3600, 3, () => { setSelectedId("telemetry"); setBeat(2); appendLog("DEVTOOLS_CDP", "Paso 2: Telemetry Auditor inspeccionó red y consola de VetConnect", "info"); }],
-      [5400, 4, () => { setSelectedId("security"); setBeat(3); appendLog("SECURITY", "Paso 3: RBAC Hunter validó la protección de /client/* y /vet/*", "warn"); }],
-      [7200, 5, () => { setSelectedId("writer"); setBeat(0); appendLog("SPEC", "Paso 4: Spec Writer generó vetconnect-auth.spec.ts y appointments.spec.ts", "success"); }],
+      [1800, 2, () => { setSelectedId("explorer"); setBeat(1); appendLog("EXPLORER", `Paso 1: Explorer QA auditó el DOM inicial de ${targetUrl}`, "success"); }],
+      [3600, 3, () => { setSelectedId("telemetry"); setBeat(2); appendLog("DEVTOOLS_CDP", `Paso 2: Telemetry Auditor inspeccionó red y consola de ${targetName}`, "info"); }],
+      [5400, 4, () => { setSelectedId("security"); setBeat(3); appendLog("SECURITY", "Paso 3: RBAC Hunter validó la protección de rutas autenticadas", "warn"); }],
+      [7200, 5, () => { setSelectedId("writer"); setBeat(0); appendLog("SPEC", `Paso 4: Spec Writer generó ${slugPrefix}.spec.ts`, "success"); }],
       [9000, 6, () => { setSelectedId("opencode"); setBeat(2); appendLog("OPENCODE", "Paso 5: OpenCode (DeepSeek v4.1) generó parche de remediación para desbordamiento de estado", "accent"); }],
-      [10800, 0, () => { setIsSimulating(false); setSelectedId("orchestrator"); tobi.setAllAgentsMode("idle"); appendLog("ORCHESTRATOR", "✓ SIMULACIÓN COMPLETADA: 5 pruebas aprobadas, 1 bug documentado en BDD. Subagentes pasando a descanso.", "accent"); }],
+      [10800, 0, () => { setIsSimulating(false); setSelectedId("orchestrator"); tobi.setAllAgentsMode("idle"); appendLog("ORCHESTRATOR", `✓ SIMULACIÓN COMPLETADA para ${targetName}. Subagentes pasando a descanso.`, "accent"); }],
     ];
 
-    steps.forEach(([delay, step, run]) =>
+    simTimersRef.current = steps.map(([delay, step, run]) =>
       window.setTimeout(() => {
         setSimulationStep(step);
         run();
