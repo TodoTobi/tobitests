@@ -412,7 +412,7 @@ function RunDetailContent({
           ]} />
         </div>
         {allTests.length > tests.length && (
-          <div data-testid="scope-hidden-notice" className="scope-hidden-notice" style={{ padding: "8px 12px", background: "rgba(56, 189, 248, 0.1)", borderBottom: "1px solid rgba(56, 189, 248, 0.2)", fontSize: 11, color: "var(--accent)" }}>
+          <div data-testid="scope-hidden-notice" className="scope-hidden-notice" style={{ padding: "8px 16px", background: "var(--sky-surface)", borderBottom: "1px solid var(--brand-soft)", fontSize: 12, color: "var(--link)" }}>
             Hay {allTests.length - tests.length} tests fuera del alcance activo ({activeScope}).
           </div>
         )}

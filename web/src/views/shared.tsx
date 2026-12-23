@@ -49,13 +49,13 @@ export function ScopeSwitcherBar({ tobi, compact = false }: { tobi: Tobi; compac
               data-testid={`scope-option-${opt.id}`}
               onClick={() => tobi.setAuditScope(opt.id)}
               style={{
-                border: active ? "1px solid var(--border)" : "1px solid transparent",
+                border: active ? "1px solid rgba(110, 162, 255, 0.28)" : "1px solid transparent",
                 borderRadius: "var(--radius-sm)",
                 padding: compact ? "3px 8px" : "4px 10px",
                 fontSize: compact ? 11 : 12,
                 fontWeight: active ? 600 : 500,
                 cursor: "pointer",
-                background: active ? "var(--bg)" : "transparent",
+                background: active ? "var(--nav-selected)" : "transparent",
                 color: active ? "var(--text)" : "var(--text-secondary)",
                 boxShadow: active ? "var(--shadow-sm)" : "none",
                 transition: "all 0.15s ease",

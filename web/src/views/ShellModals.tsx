@@ -574,9 +574,10 @@ export function AddProjectModal({ open, onClose, tobi, onNavigate }: { open: boo
                       textAlign: "left",
                       padding: "10px 10px",
                       borderRadius: "var(--radius-md, 8px)",
-                      border: selected ? "2px solid var(--primary, #6366f1)" : "1px solid var(--border)",
-                      background: selected ? "rgba(99, 102, 241, 0.14)" : "var(--bg)",
-                      color: "var(--fg)",
+                      border: selected ? "1px solid var(--brand)" : "1px solid var(--border)",
+                      background: selected ? "var(--sky-surface)" : "var(--bg)",
+                      boxShadow: selected ? "0 0 0 1px var(--brand)" : "none",
+                      color: "var(--text)",
                       cursor: "pointer",
                       display: "flex",
                       flexDirection: "column",
@@ -669,8 +670,8 @@ export function AddProjectModal({ open, onClose, tobi, onNavigate }: { open: boo
                       type="button"
                       style={{
                         padding: "2px 6px",
-                        background: projectUrl === `http://localhost:${p}` ? "var(--primary)" : "rgba(255,255,255,0.06)",
-                        color: projectUrl === `http://localhost:${p}` ? "#fff" : "var(--fg)",
+                        background: projectUrl === `http://localhost:${p}` ? "var(--primary)" : "var(--surface-secondary)",
+                        color: projectUrl === `http://localhost:${p}` ? "var(--primary-ink)" : "var(--text)",
                         border: "1px solid var(--border)",
                         borderRadius: 4,
                         cursor: "pointer",
@@ -708,7 +709,7 @@ export function AddProjectModal({ open, onClose, tobi, onNavigate }: { open: boo
             </div>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", background: "rgba(99,102,241,0.08)", borderRadius: "var(--radius-md)", border: "1px solid rgba(99,102,241,0.25)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", background: "var(--sky-surface)", borderRadius: "var(--radius-md)", border: "1px solid var(--brand-soft)" }}>
             <input
               type="checkbox"
               id="auto-start-audit-cb"
