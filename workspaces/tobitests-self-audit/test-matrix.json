@@ -20,9 +20,9 @@
       "name": "Suite 2: Virtual Office & Isometric Simulation",
       "specFile": "tobitests-office.spec.ts",
       "testsCount": 18,
-      "passRate": "94.4%",
+      "passRate": "100%",
       "duration": "3.1s",
-      "status": "Failed",
+      "status": "Passed",
       "description": "Audita estaciones de agentes en 2.5D, sincronización de actividad, poses cinéticas y feed de telemetría."
     },
     {

@@ -6,7 +6,7 @@ Python utility scripts under `workspaces/tobitests-self-audit/scripts/` that gen
 Test file `test_add_project.py` matches `test_*.*` and is excluded from this contract.
 
 ## Interface
-- `capture_closeup.py:run` — Async Playwright entry point (invoked unconditionally via `asyncio.run(run())`) that opens `http://localhost:5173`, selects `La Oficina`, clicks `Foco: Antigravity`, zooms twice, and captures `.iso-viewport`.
+- `capture_closeup.py:run` — Async Playwright entry point (`__main__`-guarded) that opens `http://localhost:5173`, selects `La Oficina`, captures the full-page office view (`among-us-enterprise-office.png`), clicks `Foco: Antigravity`, zooms twice, and captures `.iso-viewport`.
 - `capture_evidence.py:run_evidence_capture` — Async Playwright entry point (`__main__`-guarded) that captures `/`, `/login`, `/client/dashboard`, and `/terms` on `http://localhost:5173`.
 - `capture_full_evidence.py:main` — Async Playwright entry point (`__main__`-guarded) that signs in to `http://localhost:5173/login` as tutor and doctor accounts, navigates tutor (`/client/pets`, `/client/consultations`, `/client/messages`), doctor (`/vet/prescriptions`, `/vet/patients`, `/vet/queue`), and public (`/privacy`, `/terms`, `/call/telemed-session-781`) routes, and saves evidence screenshots.
 - `generate_self_audit_data.py:generate_self_audit` — Synchronous generator (`__main__`-guarded) that builds the TobiTests self-audit state object (`project`, `metrics`, `runs`, `officeAgents`, `liveRun`, `bugs`, `specs`, `suites`) and writes JSON snapshots.
@@ -17,7 +17,7 @@ Test file `test_add_project.py` matches `test_*.*` and is excluded from this con
 - `verify_other_pages.py:verify_other_pages` — Async Playwright verifier (`__main__`-guarded) that opens `http://localhost:5174/#dashboard` and navigates to `Bug Tracker` and `La Oficina` via the desktop sidebar (`aside.sidebar` last match).
 
 ## Invariants
-- `[capture_closeup.py:run]`: Runs immediately on import because `asyncio.run(run())` is unguarded at module top level.
+- `[capture_closeup.py:run]`: Guarded by `if __name__ == "__main__":` (safe to import without launching Chromium).
 - `[capture_closeup.py:run]`, `[capture_evidence.py:run_evidence_capture]`, `[capture_full_evidence.py:main]`, `[record_tobitests_audit.py:run_real_tobitests_audit]`, `[verify_journey.py:verify]`, `[verify_modal_fix.py:main]`: Hardcode target base URL `http://localhost:5173` with no CLI flag or environment variable override.
 - `[verify_diagnostic_ui.py:verify_ui]`, `[verify_other_pages.py:verify_other_pages]`: Hardcode target base URL `http://localhost:5174/#dashboard` with no CLI flag or environment variable override.
 - `[capture_evidence.py:run_evidence_capture]`, `[capture_full_evidence.py:main]`: Target VetConnect routes (`/client/*`, `/vet/*`, `/privacy`, `/terms`, `/call/telemed-session-781`) rather than TobiTests dashboard views, despite living under `workspaces/tobitests-self-audit/scripts/`.
