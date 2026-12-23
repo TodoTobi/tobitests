@@ -113,6 +113,8 @@ def isolated_scripts(tmp_path):
     class IsolatedContainer:
         def __init__(self, root: Path):
             self.root = root
+            if (scripts_dest / "tobitests_common.py").exists():
+                self.common = _load_module_from_file(f"tobitests_common_iso_{tmp_path.name}", scripts_dest / "tobitests_common.py")
             self.cli = _load_module_from_file(f"tobitests_cli_iso_{tmp_path.name}", scripts_dest / "tobitests_cli.py")
             self.ingest = _load_module_from_file(f"ingest_playwright_results_iso_{tmp_path.name}", scripts_dest / "ingest_playwright_results.py")
             self.sync = _load_module_from_file(f"sync_specs_iso_{tmp_path.name}", scripts_dest / "sync_specs.py")
@@ -122,6 +124,8 @@ def isolated_scripts(tmp_path):
                 self.mcp = _load_module_from_file(f"tobitests_mcp_iso_{tmp_path.name}", scripts_dest / "tobitests_mcp.py")
 
         def __getitem__(self, item: str):
+            if item in ("common", "tobitests_common"):
+                return self.common
             if item in ("cli", "tobitests_cli"):
                 return self.cli
             if item in ("ingest", "ingest_playwright_results"):

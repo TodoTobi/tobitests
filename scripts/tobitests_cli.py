@@ -27,6 +27,21 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from tobitests_common import (  # noqa: E402
+    ALLOWED_FAILURE_CATEGORIES,
+    ALLOWED_SEVERITIES,
+    ALLOWED_STATUSES,
+    PROTECTED_DEMO_SLUGS,
+    atomic_write_json,
+    locked_update,
+    matches_project_spec,
+    slugify as _common_slugify,
+    state_path,
+    validate_bug_report,
+)
 
 
 def resolve_default_repo_root(scripts_dir: Optional[Path] = None) -> Path:
@@ -103,112 +118,6 @@ def resolve_fastest_url(url_str: str) -> str:
     except Exception:
         pass
     return url_str
-
-
-ALLOWED_SEVERITIES = {
-    "critical",
-    "high",
-    "medium",
-    "low",
-    "Critical",
-    "High",
-    "Medium",
-    "Low",
-    "Crítica",
-    "Alta",
-    "Media",
-    "Baja",
-}
-
-ALLOWED_STATUSES = {"Confirmed", "Resolved", "Closed"}
-ALLOWED_FAILURE_CATEGORIES = {"PRODUCT_BUG", "SELECTOR_FRAGILITY", "ENV_DRIFT"}
-
-
-def validate_bug_report(
-    bug: Dict[str, Any],
-    repo_root: Optional[Path] = None,
-) -> Tuple[bool, List[str]]:
-    """Valida que un reporte de bug cumpla con el contrato canónico BugItem."""
-    errors: List[str] = []
-    if not isinstance(bug, dict):
-        return False, ["Bug report must be a dictionary"]
-
-    mandatory_str_keys = [
-        "id",
-        "title",
-        "severity",
-        "status",
-        "section",
-        "runId",
-        "agent",
-        "dadoQue",
-        "cuando",
-        "entonces",
-    ]
-    for key in mandatory_str_keys:
-        if key not in bug:
-            errors.append(f"Missing mandatory field: '{key}'")
-        else:
-            val = bug[key]
-            if not isinstance(val, str) or not val.strip():
-                errors.append(f"Field '{key}' must be a non-empty string")
-
-    sev = bug.get("severity")
-    if sev is not None and sev not in ALLOWED_SEVERITIES:
-        errors.append(f"Invalid severity '{sev}'. Allowed: {sorted(ALLOWED_SEVERITIES)}")
-
-    st = bug.get("status")
-    if st is not None and st not in ALLOWED_STATUSES:
-        errors.append(f"Invalid status '{st}'. Allowed: {sorted(ALLOWED_STATUSES)}")
-
-    fc = bug.get("failureCategory")
-    if fc is not None and fc not in ALLOWED_FAILURE_CATEGORIES:
-        errors.append(f"Invalid failureCategory '{fc}'. Allowed: {sorted(ALLOWED_FAILURE_CATEGORIES)}")
-
-    if "gherkin" in bug and bug["gherkin"] is not None:
-        gh = bug["gherkin"]
-        if not isinstance(gh, dict):
-            errors.append("Field 'gherkin' must be a dictionary")
-        else:
-            for g_key in ("given", "when", "then"):
-                g_val = gh.get(g_key)
-                if not isinstance(g_val, str) or not g_val.strip():
-                    errors.append(f"Field 'gherkin.{g_key}' must be a non-empty string")
-
-    if "diagnostic" in bug and bug["diagnostic"] is not None:
-        diag = bug["diagnostic"]
-        if not isinstance(diag, dict):
-            errors.append("Field 'diagnostic' must be a dictionary")
-        else:
-            for d_key in ("observedFact", "whiteBoxHypothesis", "reproductionSpec", "affectedFile"):
-                d_val = diag.get(d_key)
-                if not isinstance(d_val, str):
-                    errors.append(f"Field 'diagnostic.{d_key}' must be a string")
-
-    # White-Box Validation (Hallazgo C7)
-    line_val = bug.get("root_cause_line")
-    if line_val is not None:
-        if not isinstance(line_val, int) or isinstance(line_val, bool):
-            errors.append("Field 'root_cause_line' must be an integer")
-        elif line_val < 0:
-            errors.append(f"Field 'root_cause_line' must be >= 0 (got {line_val})")
-
-    rc_file = bug.get("root_cause_file")
-    if repo_root is not None and rc_file and isinstance(rc_file, str) and rc_file.strip():
-        target_path = Path(repo_root) / rc_file
-        if target_path.is_file():
-            try:
-                total_lines = len(target_path.read_text(encoding="utf-8", errors="replace").splitlines())
-            except Exception:
-                total_lines = 0
-
-            if line_val is not None and isinstance(line_val, int) and not isinstance(line_val, bool):
-                if line_val < 1 or line_val > total_lines:
-                    errors.append(
-                        f"root_cause_line {line_val} is out of range for existing file '{rc_file}' (1-{total_lines})"
-                    )
-
-    return (len(errors) == 0, errors)
 
 
 PIPELINE_STEPS: Dict[int, str] = {
@@ -297,77 +206,7 @@ BLACKBOARD_STATE_META: Dict[str, Dict[str, Any]] = {
 
 
 def slugify(value: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
-    return slug or "custom-project"
-
-
-def state_path(repo_root: Path, slug: str) -> Path:
-    """Devuelve la ruta canónica del archivo de estado según el Paso 0."""
-    return repo_root / "web" / "public" / "data" / f"{slug}-state.json"
-
-def atomic_write_json(path: Path, payload: Dict[str, Any], retries: int = 6, delay: float = 0.05) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.parent / f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp"
-    try:
-        tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        for attempt in range(retries):
-            try:
-                os.replace(tmp_path, path)
-                break
-            except PermissionError:
-                if attempt == retries - 1:
-                    raise
-                time.sleep(delay * (attempt + 1))
-    except Exception:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except Exception:
-                pass
-        raise
-
-
-def locked_update(path: Path, fn: Callable[[Dict[str, Any]], Dict[str, Any]]) -> Dict[str, Any]:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = Path(f"{str(path)}.lock")
-
-    lock_acquired = False
-    for attempt in range(5):
-        try:
-            if lock_path.exists() and (time.time() - lock_path.stat().st_mtime > 10):
-                try:
-                    lock_path.unlink()
-                except Exception:
-                    pass
-        except OSError:
-            pass
-
-        try:
-            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_RDWR)
-            os.close(fd)
-            lock_acquired = True
-            break
-        except FileExistsError:
-            if attempt < 4:
-                time.sleep(0.1)
-
-    try:
-        data: Dict[str, Any] = {}
-        if path.exists():
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except Exception:
-                data = {}
-
-        updated = fn(data)
-        atomic_write_json(path, updated)
-        return updated
-    finally:
-        if lock_acquired and lock_path.exists():
-            try:
-                lock_path.unlink()
-            except Exception:
-                pass
+    return _common_slugify(value, fallback="custom-project")
 
 
 def detect_stack_and_routes(
@@ -827,15 +666,6 @@ test.describe('{project_name} — {domain}', () => {{
 """
 
 
-PROTECTED_DEMO_SLUGS = {
-    "tobitests",
-    "tobi",
-    "vetconnect",
-    "vetconnect-demo",
-    "tobitests-self-audit",
-}
-
-
 def _get_ingest_module():
     scripts_dir = str(Path(__file__).resolve().parent)
     if scripts_dir not in sys.path:
@@ -1112,11 +942,10 @@ test.describe('{project_name} — Autonomous E2E Audit & 3-Layer Oracles', () =>
         target_spec_file.write_text(spec_content, encoding="utf-8")
 
     # 3. Read real specs from disk using delimiter-bounded matching
-    ing_mod = _get_ingest_module()
     found_spec_files: List[Path] = []
     if specs_dir.exists():
         for f in sorted(specs_dir.iterdir()):
-            if f.is_file() and ing_mod.matches_project_spec(f.name, project_slug):
+            if f.is_file() and matches_project_spec(f.name, project_slug):
                 found_spec_files.append(f)
 
     specs_from_disk: List[Dict[str, Any]] = []

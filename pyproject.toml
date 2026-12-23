@@ -41,6 +41,7 @@ Issues = "https://github.com/TodoTobi/tobitests/issues"
 [tool.setuptools]
 package-dir = {"" = "scripts"}
 py-modules = [
+    "tobitests_common",
     "tobitests_cli",
     "tobitests_mcp",
     "ingest_playwright_results",

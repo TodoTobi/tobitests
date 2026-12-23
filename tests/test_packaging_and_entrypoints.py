@@ -263,3 +263,40 @@ def test_path_normalization_cli_and_ingest(tmp_path):
     b0 = ingested["bugs"][0]
     assert b0["root_cause_file"] == "specs/norm-demo.spec.ts"
     assert b0["diagnostic"]["affectedFile"] == "specs/norm-demo.spec.ts:12"
+
+
+def test_flat_module_imports_from_unrelated_cwd_and_common_locking(tmp_path):
+    """All 6 flat modules import cleanly from an unrelated cwd, and locked_update cleans stale locks."""
+    scripts_dir = str((REPO_ROOT / "scripts").resolve())
+    code = (
+        f"import sys; sys.path.insert(0, {scripts_dir!r}); "
+        "import tobitests_common, tobitests_cli, tobitests_mcp, "
+        "ingest_playwright_results, sync_specs, run_deep_audit; "
+        "assert tobitests_common.slugify('') == 'tobitests'; "
+        "assert tobitests_cli.slugify('') == 'custom-project'; "
+        "assert ingest_playwright_results.slugify('') == 'tobitests'; "
+        "print('OK')"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "OK" in proc.stdout
+
+    import tobitests_common
+    import os
+    import time
+
+    target = tmp_path / "shared.json"
+    lock_file = Path(f"{target}.lock")
+    lock_file.write_text("stale", encoding="utf-8")
+    old_ts = time.time() - 30
+    os.utime(lock_file, (old_ts, old_ts))
+
+    updated = tobitests_common.locked_update(target, lambda d: {**d, "count": d.get("count", 0) + 1})
+    assert updated == {"count": 1}
+    assert not lock_file.exists()

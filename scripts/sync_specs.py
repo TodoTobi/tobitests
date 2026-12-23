@@ -16,41 +16,15 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
 
-def state_path(repo_root: Path, slug: str) -> Path:
-    """Devuelve la ruta canónica del archivo de estado según el Paso 0."""
-    return repo_root / "web" / "public" / "data" / f"{slug}-state.json"
-
-
-def atomic_write_json(path: Path, payload: Dict[str, Any], retries: int = 6, delay: float = 0.05) -> None:
-    """Escritura atómica de JSON mediante archivo temporal en el mismo directorio + os.replace con reintentos en Windows."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.parent / f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp"
-    try:
-        tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        for attempt in range(retries):
-            try:
-                os.replace(tmp_path, path)
-                break
-            except PermissionError:
-                if attempt == retries - 1:
-                    raise
-                time.sleep(delay * (attempt + 1))
-    except Exception:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
-        raise
-
-
-def _get_ingest_module():
-    scripts_dir = str(Path(__file__).resolve().parent)
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    import ingest_playwright_results as ing_mod
-    return ing_mod
+from tobitests_common import (  # noqa: E402
+    atomic_write_json,
+    matches_project_spec,
+    state_path,
+)
 
 
 def sync_once(repo_root: Path, slug: str) -> int:
@@ -92,12 +66,11 @@ def sync_once(repo_root: Path, slug: str) -> int:
                 break
 
     # 2. Agregar specs nuevos encontrados en disco que pertenezcan al proyecto
-    ing_mod = _get_ingest_module()
     for sdir in search_dirs:
         if not sdir.exists():
             continue
         for sf in sorted(sdir.iterdir()):
-            if not sf.is_file() or not ing_mod.matches_project_spec(sf.name, slug):
+            if not sf.is_file() or not matches_project_spec(sf.name, slug):
                 continue
 
             if sf.name not in specs_by_name:

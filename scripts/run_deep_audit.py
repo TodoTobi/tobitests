@@ -16,27 +16,11 @@ import time
 from typing import Any, Dict, List, Optional
 import urllib.parse
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
 
-def atomic_write_json(path: Path, payload: Dict[str, Any], retries: int = 6, delay: float = 0.05) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.parent / f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp"
-    try:
-        tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        for attempt in range(retries):
-            try:
-                os.replace(tmp_path, path)
-                break
-            except PermissionError:
-                if attempt == retries - 1:
-                    raise
-                time.sleep(delay * (attempt + 1))
-    except Exception:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except Exception:
-                pass
-        raise
+from tobitests_common import atomic_write_json  # noqa: E402
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
