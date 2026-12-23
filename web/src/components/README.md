@@ -27,14 +27,14 @@ Provides the interactive visual modules rendered inside the TobiTests workspace 
 - `[useAgentMotion.ts:useAgentMotion]`: Clamps frame delta `dt` to `0.06` seconds, throttles React state updates to `>40ms`, and cancels the active `requestAnimationFrame` on unmount/dependency change.
 - `[OfficeView.tsx:OfficeView]`: Clamps viewport zoom to `[0.45, 2.4]`, keeps the terminal log buffer bounded to the latest 46 entries (`prev.slice(-45)`), and scopes `warn` logs to `selectedId` unless `selectedId === "orchestrator"`.
 - `[JourneyCanvas.tsx:JourneyCanvas]`: Clamps canvas zoom to `[0.3, 2.2]` and filters API nodes/tests according to `activeScope`.
-- `[JourneyCanvas.tsx:getTestTouchedNodeIds]`: Known code discrepancy — `getTestTouchedNodeIds` and `liveFocusedNode` reference node ID `"api-health"`, whereas `TOBI_NODES` defines `"api-live-contract"`. In `dynamicNodes`, `failedOffice`, `failedBugs`, `openBugs`, and `skippedOrBlocked` are computed without being consumed.
-- `[TestDetailModal.tsx:TestDetailModal]`: Auto-focuses the first step with `status === "Failed"` (or index `0`) on test change, and selects `"http"` mode for API specs unless `auditScope === "frontend"`.
+- `[JourneyCanvas.tsx:getTestTouchedNodeIds]`: References canonical node ID `"api-live-contract"` matching `TOBI_NODES`, and dead counters in `dynamicNodes` have been removed.
+- `[TestDetailModal.tsx:TestDetailModal]`: Auto-focuses the first step with `status === "Failed"` (or index `0`) on test change, selects `"http"` mode for API specs unless `auditScope === "frontend"`, and derives `projectName` dynamically from `projectSlug`/`spec` (title-casing custom slugs instead of defaulting to `"VetConnect"`).
 
 ## Side Effects
 - `[ErrorBoundary.tsx:componentDidCatch]`: Logs errors via `console.error`; the reload button invokes `window.location.reload()`.
 - `[useAgentMotion.ts:useAgentMotion]`: Schedules/cancels `requestAnimationFrame` loops and calls `Math.random()` for stop dwell durations.
 - `[OfficeScene.tsx:OfficeScene]`: Starts a `3800ms` `setInterval` cycling `ANTIGRAVITY_REAL_THOUGHTS`.
-- `[OfficeView.tsx:OfficeView]`: Attaches window `resize` and non-passive `wheel` listeners, runs a `4600ms` beat `setInterval`, schedules uncleaned `window.setTimeout` steps during `runFullOfficeSimulation`, and calls `tobi.toggleAgentStatus` / `tobi.setAllAgentsMode`.
+- `[OfficeView.tsx:OfficeView]`: Attaches window `resize` and non-passive `wheel` listeners, runs a `4600ms` beat `setInterval`, tracks `window.setTimeout` handles from `runFullOfficeSimulation` in `simTimersRef` (cleared on unmount and restart), uses dynamic non-Tobi `project.name`/`project.url`/spec names, and calls `tobi.toggleAgentStatus` / `tobi.setAllAgentsMode`.
 - `[JourneyCanvas.tsx:JourneyCanvas]`: Starts a `100ms` braille spinner `setInterval`, attaches a non-passive `wheel` listener, and triggers `tobi.runLiveAudit` from the empty-state CTA.
 - `[TestDetailModal.tsx:TestDetailModal]`: Registers a window `keydown` (`Escape`) listener, writes to `navigator.clipboard` with availability/error guards, uses active `projectSlug` in the copied MCP heal command, clears UI feedback `setTimeout` handles on unmount, and invokes `onRunTest`, `onCreateBug`, and `onTriggerSelfHeal`.
 

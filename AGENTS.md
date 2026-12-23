@@ -61,7 +61,7 @@ To prevent resource contention (such as simultaneous browser port binding or con
 
 ## 🛠️ Core CLI Commands & Repository-Agnostic Scripts (`scripts/`)
 
-All project-specific artifacts live under `workspaces/<project-slug>/`, keeping root `scripts/` limited to the 5 repository-agnostic core scripts:
+All project-specific artifacts live under `workspaces/<project-slug>/`, keeping root `scripts/` limited to the 6 repository-agnostic core scripts (including shared helpers in `scripts/tobitests_common.py`):
 
 | Script / Command | Role in Pipeline | Usage Example |
 | :--- | :--- | :--- |

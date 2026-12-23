@@ -216,7 +216,8 @@ tobitests/
 │   ├── ARCHITECTURE.md             # 8-Step Local Pipeline & JSON schemas
 │   ├── TESTING_PROTOCOL.md         # 3-Layer Bug Oracle, P0-P3 Rubric & Gherkin Bug Contract
 │   └── FIGMA_AI_PROMPT_SPEC.md     # UI/UX design specification
-├── scripts/                        # Repository-agnostic core CLI, MCP & bridge scripts (5 scripts)
+├── scripts/                        # Repository-agnostic core CLI, MCP & bridge scripts (6 modules)
+│   ├── tobitests_common.py         # Shared constants, slugify, atomic JSON I/O, .lock & bug validation
 │   ├── tobitests_cli.py            # Agnostic project bootstrapper, route/API scanner & Blackboard CLI
 │   ├── tobitests_mcp.py            # Native MCP server exposing TobiTests tools over stdio
 │   ├── ingest_playwright_results.py# Automatic Playwright JSON report -> UI state & evidence bridge
@@ -231,9 +232,12 @@ tobitests/
 │   ├── tobitests-self-audit/       # Self-audit evidence scripts & reference PRD
 │   └── vetconnect/                 # Sanitized Huellicam (VetConnect) demo workspace (9 tests, 3 Gherkin bugs)
 ├── web/                            # React + TypeScript + Vite Visual Observability App
+│   ├── server/                     # Extracted Vite dev-server bridge plugin (tobiBridgePlugin.ts)
 │   ├── public/data/                # Live state JSONs & Shared Blackboard (antigravity-live.json)
 │   ├── public/evidence/            # Captured .webm videos & .png screenshots
-│   └── src/components/             # JourneyCanvas.tsx, OfficeScene.tsx, TestDetailModal.tsx
+│   └── src/
+│       ├── views/                  # Extracted shell, run, bug, and workspace views
+│       └── components/             # JourneyCanvas.tsx, OfficeScene.tsx, TestDetailModal.tsx
 ├── AGENTS.md                       # Agent topology, CLI commands & Shared Blackboard manifest
 ├── AGENT_INSTRUCTIONS.md           # Autonomous operating manual for AI coding agents
 ├── CLAUDE.md                       # Claude Code guidance & CLI reference
@@ -255,9 +259,9 @@ tobitests/
 
 ## Subdirectories & System Boundaries
 - Reporters: [./reporters/README.md](./reporters/README.md) - Custom Playwright step reporter (`tobi-steps-reporter.ts`) writing filtered step-level execution telemetry to `<cwd>/test-results/tobi-steps.json`.
-- Scripts: [./scripts/README.md](./scripts/README.md) - Repository-agnostic Python CLI (`tobitests_cli.py`), report/telemetry ingestor and self-healer (`ingest_playwright_results.py`), native JSON-RPC 2.0 MCP stdio server (`tobitests_mcp.py`), deep audit runner (`run_deep_audit.py`), and spec-to-state synchronizer (`sync_specs.py`).
+- Scripts: [./scripts/README.md](./scripts/README.md) - Repository-agnostic Python shared helpers (`tobitests_common.py`), CLI (`tobitests_cli.py`), report/telemetry ingestor and self-healer (`ingest_playwright_results.py`), native JSON-RPC 2.0 MCP stdio server (`tobitests_mcp.py`), deep audit runner (`run_deep_audit.py`), and spec-to-state synchronizer (`sync_specs.py`).
 - Specs: [./specs/README.md](./specs/README.md) - Intermediate blueprint indexing the shared Playwright auto-fixture contract under `./specs/fixtures/README.md` (`tobi.ts`); direct `*.spec.ts` files are excluded as test files.
-- Web: [./web/README.md](./web/README.md) - Vite 8 + React 19 + Tailwind CSS v4 dashboard package with embedded `tobiTestsBridgePlugin` API/SSE middleware (`vite.config.ts`), application shell (`./web/src/README.md`), interactive studios (`./web/src/components/README.md`), and centralized state/orchestration hook (`./web/src/hooks/README.md`).
+- Web: [./web/README.md](./web/README.md) - Vite 8 + React 19 + Tailwind CSS v4 dashboard package with extracted `tobiTestsBridgePlugin` API/SSE middleware (`./web/server/README.md`), thin application shell (`./web/src/README.md`), modular views (`./web/src/views/README.md`), interactive studios (`./web/src/components/README.md`), and centralized state/orchestration hook (`./web/src/hooks/README.md`).
 - Workspaces: [./workspaces/README.md](./workspaces/README.md) - Intermediate blueprint indexing the code-bearing self-audit workspace (`./workspaces/tobitests-self-audit/README.md`) and its Python evidence/state scripts (`./workspaces/tobitests-self-audit/scripts/README.md`).
 
 ## Global Invariants
