@@ -1162,6 +1162,7 @@ export function useTobiState() {
       ...prev,
       primaryAgent: agentId,
       secondaryAgent: nextSecondary,
+      mode: nextSecondary === null ? "single" : prev.mode,
     };
     saveOrchestration(updated);
   }, [saveOrchestration]);

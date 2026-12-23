@@ -5,8 +5,9 @@ import { BugDetailPage, RunDetailPage, SuitesPage } from '../App';
 import { useAgentMotion } from '../components/useAgentMotion';
 import { TestDetailModal } from '../components/TestDetailModal';
 import { OfficeView } from '../components/OfficeView';
+import { ENGINE_THEMES } from '../components/OfficeCharacters';
 import { Badge, Button, Icon, PageHeading } from '../views/shared';
-import type { OfficeAgent } from '../hooks/useTobiState';
+import { SUPPORTED_AGENT_ENGINES, type OfficeAgent } from '../hooks/useTobiState';
 
 function makeMinimalTobi(overrides?: Record<string, unknown>) {
   return {
@@ -255,5 +256,56 @@ describe('runtime crash regressions', () => {
 
     expect(clearTimeoutSpy).toHaveBeenCalled();
     expect(() => vi.runAllTimers()).not.toThrow();
+  });
+
+  it('ENGINE_THEMES badges match SUPPORTED_AGENT_ENGINES for every engine', () => {
+    for (const [id, cfg] of Object.entries(SUPPORTED_AGENT_ENGINES)) {
+      expect(ENGINE_THEMES[id]).toBeDefined();
+      expect(ENGINE_THEMES[id].badge).toBe(cfg.badge);
+    }
+  });
+
+  it('OfficeView includes SUBAGENT logs under the Subagentes filter', () => {
+    const toggleAgentStatus = vi.fn();
+    const subagent: OfficeAgent = {
+      id: 'explorer',
+      initials: 'EX',
+      name: 'Explorer QA',
+      role: 'Explorer',
+      employment: 'Desk',
+      status: 'working',
+      activity: 'desk',
+      bubble: 'hi',
+      idleBubble: 'idle',
+      task: 'task',
+      mcp: 'mcp',
+      tone: 'agent',
+      run: '#RUN-1',
+    };
+    const tobi = makeMinimalTobi({
+      toggleAgentStatus,
+      setAllAgentsMode: vi.fn(),
+      antigravityLive: null,
+      state: {
+        ...makeMinimalTobi().state,
+        officeAgents: [subagent],
+      },
+    });
+
+    render(
+      <OfficeView
+        navigate={vi.fn()}
+        tobi={tobi}
+        Badge={Badge}
+        Button={Button}
+        Icon={Icon}
+        PageHeading={PageHeading}
+      />,
+    );
+
+    const pauseBtns = screen.getAllByRole('button', { name: /mandar a descansar/i });
+    fireEvent.click(pauseBtns[pauseBtns.length - 1]);
+    fireEvent.click(screen.getByTestId('office-filter-subagent'));
+    expect(screen.getByTestId('office-feed')).toHaveTextContent('[SUBAGENT]');
   });
 });

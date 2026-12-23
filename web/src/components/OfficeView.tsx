@@ -46,7 +46,6 @@ export function OfficeView({ navigate, tobi, Badge, Button, Icon, PageHeading }:
   const project = tobi.state.project;
   const isTobiProject = tobi.activeProjectId === "tobitests" || project.name.toLowerCase().includes("tobi");
   const [selectedId, setSelectedId] = useState<string>("orchestrator");
-  const [beat, setBeat] = useState(0);
   const [activeScreenModal, setActiveScreenModal] = useState<ScreenModal | null>(null);
   const [terminalFilter, setTerminalFilter] = useState<"all" | "agent" | "mcp" | "subagent" | "warn">("all");
   const [isSimulating, setIsSimulating] = useState(false);
@@ -110,11 +109,6 @@ export function OfficeView({ navigate, tobi, Badge, Button, Icon, PageHeading }:
   useEffect(() => {
     setLogs(getInitialLogs());
   }, [tobi.activeProjectId, getInitialLogs]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setBeat((b) => (b + 1) % 4), 4600);
-    return () => window.clearInterval(timer);
-  }, []);
 
   const selectedAgent = agents.find((a) => a.id === selectedId) || agents[0];
   const workingAgents = agents.filter((a) => a.status === "working");
@@ -336,7 +330,6 @@ export function OfficeView({ navigate, tobi, Badge, Button, Icon, PageHeading }:
     simTimersRef.current = [];
     setIsSimulating(true);
     setSimulationStep(1);
-    setBeat(0);
     tobi.setAllAgentsMode("working");
 
     const targetName = project.name;
@@ -349,18 +342,18 @@ export function OfficeView({ navigate, tobi, Badge, Button, Icon, PageHeading }:
     appendLog("ORCHESTRATOR", `▶ SIMULACIÓN MULTI-AGENTE INICIADA: coordinando subagentes sobre ${targetName}`, "accent");
 
     const steps: Array<[number, number, () => void]> = isTobiProject ? [
-      [1800, 2, () => { setSelectedId("explorer"); setBeat(1); appendLog("EXPLORER", "Paso 1: Explorer QA auditó la interfaz y navegación de TobiTests", "success"); }],
-      [3600, 3, () => { setSelectedId("telemetry"); setBeat(2); appendLog("DEVTOOLS_CDP", "Paso 2: Telemetry Auditor inspeccionó eventos y rendimiento en Chrome CDP", "info"); }],
-      [5400, 4, () => { setSelectedId("writer"); setBeat(3); appendLog("SPEC", "Paso 3: Spec Writer sintetizó 84 pruebas de Playwright con selectores semánticos", "success"); }],
-      [7200, 5, () => { setSelectedId("opencode"); setBeat(2); appendLog("OPENCODE", "Paso 4: OpenCode (DeepSeek v4.1) optimizó el rendimiento y corrigió selectores en el Journey Canvas", "accent"); }],
-      [9000, 6, () => { setSelectedId("orchestrator"); setBeat(0); appendLog("ORCHESTRATOR", "Paso 5: Orchestrator consolidó el reporte de calidad y detectó BUG-01", "warn"); }],
+      [1800, 2, () => { setSelectedId("explorer"); appendLog("EXPLORER", "Paso 1: Explorer QA auditó la interfaz y navegación de TobiTests", "success"); }],
+      [3600, 3, () => { setSelectedId("telemetry"); appendLog("DEVTOOLS_CDP", "Paso 2: Telemetry Auditor inspeccionó eventos y rendimiento en Chrome CDP", "info"); }],
+      [5400, 4, () => { setSelectedId("writer"); appendLog("SPEC", "Paso 3: Spec Writer sintetizó 84 pruebas de Playwright con selectores semánticos", "success"); }],
+      [7200, 5, () => { setSelectedId("opencode"); appendLog("OPENCODE", "Paso 4: OpenCode (DeepSeek v4.1) optimizó el rendimiento y corrigió selectores en el Journey Canvas", "accent"); }],
+      [9000, 6, () => { setSelectedId("orchestrator"); appendLog("ORCHESTRATOR", "Paso 5: Orchestrator consolidó el reporte de calidad y detectó BUG-01", "warn"); }],
       [10800, 0, () => { setIsSimulating(false); setSelectedId("orchestrator"); tobi.setAllAgentsMode("idle"); appendLog("ORCHESTRATOR", `✓ SIMULACIÓN COMPLETADA: 83 pruebas aprobadas, 1 incidente documentado. Subagentes pasando a descanso.`, "accent"); }],
     ] : [
-      [1800, 2, () => { setSelectedId("explorer"); setBeat(1); appendLog("EXPLORER", `Paso 1: Explorer QA auditó el DOM inicial de ${targetUrl}`, "success"); }],
-      [3600, 3, () => { setSelectedId("telemetry"); setBeat(2); appendLog("DEVTOOLS_CDP", `Paso 2: Telemetry Auditor inspeccionó red y consola de ${targetName}`, "info"); }],
-      [5400, 4, () => { setSelectedId("security"); setBeat(3); appendLog("SECURITY", "Paso 3: RBAC Hunter validó la protección de rutas autenticadas", "warn"); }],
-      [7200, 5, () => { setSelectedId("writer"); setBeat(0); appendLog("SPEC", `Paso 4: Spec Writer generó ${slugPrefix}.spec.ts`, "success"); }],
-      [9000, 6, () => { setSelectedId("opencode"); setBeat(2); appendLog("OPENCODE", "Paso 5: OpenCode (DeepSeek v4.1) generó parche de remediación para desbordamiento de estado", "accent"); }],
+      [1800, 2, () => { setSelectedId("explorer"); appendLog("EXPLORER", `Paso 1: Explorer QA auditó el DOM inicial de ${targetUrl}`, "success"); }],
+      [3600, 3, () => { setSelectedId("telemetry"); appendLog("DEVTOOLS_CDP", `Paso 2: Telemetry Auditor inspeccionó red y consola de ${targetName}`, "info"); }],
+      [5400, 4, () => { setSelectedId("security"); appendLog("SECURITY", "Paso 3: RBAC Hunter validó la protección de rutas autenticadas", "warn"); }],
+      [7200, 5, () => { setSelectedId("writer"); appendLog("SPEC", `Paso 4: Spec Writer generó ${slugPrefix}.spec.ts`, "success"); }],
+      [9000, 6, () => { setSelectedId("opencode"); appendLog("OPENCODE", "Paso 5: OpenCode (DeepSeek v4.1) generó parche de remediación para desbordamiento de estado", "accent"); }],
       [10800, 0, () => { setIsSimulating(false); setSelectedId("orchestrator"); tobi.setAllAgentsMode("idle"); appendLog("ORCHESTRATOR", `✓ SIMULACIÓN COMPLETADA para ${targetName}. Subagentes pasando a descanso.`, "accent"); }],
     ];
 
@@ -385,7 +378,7 @@ export function OfficeView({ navigate, tobi, Badge, Button, Icon, PageHeading }:
       return true;
     }
     if (terminalFilter === "mcp") return log.source === "PLAYWRIGHT" || log.source === "DEVTOOLS_CDP";
-    if (terminalFilter === "subagent") return log.source === "EXPLORER" || log.source === "SECURITY" || log.source === "SPEC" || log.source === "OPENCODE";
+    if (terminalFilter === "subagent") return log.source === "EXPLORER" || log.source === "SECURITY" || log.source === "SPEC" || log.source === "OPENCODE" || log.source === "SUBAGENT";
     return true;
   });
 
@@ -629,6 +622,7 @@ export function OfficeView({ navigate, tobi, Badge, Button, Icon, PageHeading }:
                 onSelect={focusAgent}
                 onOpenScreen={setActiveScreenModal}
                 antigravityLive={antigravityLive}
+                orchestrationConfig={tobi.orchestrationConfig}
               />
             </div>
 

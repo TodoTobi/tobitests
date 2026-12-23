@@ -9,13 +9,13 @@ interface AgentFigureProps {
 }
 
 export const ENGINE_THEMES: Record<string, { body: [string, string, string]; shadow: [string, string]; badge: string }> = {
-  antigravity: { body: ["#22d3ee", "#06b6d4", "#0891b2"], shadow: ["#0891b2", "#0e7490"], badge: "AG" },
-  opencode: { body: ["#60a5fa", "#3b82f6", "#1d4ed8"], shadow: ["#1d4ed8", "#1e3a8a"], badge: "OC" },
-  "claude-code": { body: ["#fb923c", "#ea580c", "#c2410c"], shadow: ["#c2410c", "#9a3412"], badge: "CC" },
-  cursor: { body: ["#c084fc", "#9333ea", "#7e22ce"], shadow: ["#7e22ce", "#6b21a8"], badge: "CR" },
-  codex: { body: ["#34d399", "#059669", "#047857"], shadow: ["#047857", "#065f46"], badge: "CX" },
-  windsurf: { body: ["#2dd4bf", "#0891b2", "#0e7490"], shadow: ["#0e7490", "#155e75"], badge: "WS" },
-  custom: { body: ["#f472b6", "#db2777", "#be185d"], shadow: ["#be185d", "#9d174d"], badge: "AI" },
+  antigravity: { body: ["#a78bfa", "#8b5cf6", "#6d28d9"], shadow: ["#6d28d9", "#4c1d95"], badge: "AGY" },
+  opencode: { body: ["#34d399", "#10b981", "#059669"], shadow: ["#059669", "#065f46"], badge: "OC" },
+  "claude-code": { body: ["#fbbf24", "#d97706", "#b45309"], shadow: ["#b45309", "#78350f"], badge: "CC" },
+  cursor: { body: ["#60a5fa", "#3b82f6", "#1d4ed8"], shadow: ["#1d4ed8", "#1e3a8a"], badge: "CUR" },
+  codex: { body: ["#cbd5e1", "#94a3b8", "#64748b"], shadow: ["#64748b", "#334155"], badge: "CDX" },
+  windsurf: { body: ["#22d3ee", "#06b6d4", "#0891b2"], shadow: ["#0891b2", "#155e75"], badge: "WS" },
+  custom: { body: ["#f472b6", "#ec4899", "#be185d"], shadow: ["#be185d", "#9d174d"], badge: "AI" },
 };
 
 export const AgentFigure: FC<AgentFigureProps> = ({ id, status, activity, size = 68, engineId }) => {

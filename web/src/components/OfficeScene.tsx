@@ -1,6 +1,6 @@
 import { memo, useState, useEffect } from "react";
 import { AgentFigure } from "./OfficeCharacters";
-import type { OfficeAgent, AntigravityLive } from "../hooks/useTobiState";
+import type { OfficeAgent, AntigravityLive, OrchestrationConfig } from "../hooks/useTobiState";
 import type { AgentPose } from "./useAgentMotion";
 import {
   COLS,
@@ -93,6 +93,7 @@ interface OfficeSceneProps {
   onSelect: (id: string) => void;
   onOpenScreen: (modal: ScreenModal) => void;
   antigravityLive?: AntigravityLive | null;
+  orchestrationConfig?: OrchestrationConfig;
 }
 
 const floor = pts([project(0, 0, 0), project(COLS, 0, 0), project(COLS, ROWS, 0), project(0, ROWS, 0)]);
@@ -555,7 +556,9 @@ export function OfficeScene({
   onSelect,
   onOpenScreen,
   antigravityLive,
+  orchestrationConfig,
 }: OfficeSceneProps) {
+  const effectiveOrch = orchestrationConfig || antigravityLive?.orchestrationConfig;
   const [thoughtIdx, setThoughtIdx] = useState(0);
 
   useEffect(() => {
@@ -683,9 +686,9 @@ export function OfficeScene({
                   activity={agent.activity || pose.action}
                   engineId={
                     agent.id === "orchestrator"
-                      ? (antigravityLive?.orchestrationConfig?.primaryAgent || "antigravity")
+                      ? (effectiveOrch?.primaryAgent || "antigravity")
                       : agent.id === "opencode"
-                      ? (antigravityLive?.orchestrationConfig?.secondaryAgent || "opencode")
+                      ? (effectiveOrch?.secondaryAgent || "opencode")
                       : undefined
                   }
                   size={58}

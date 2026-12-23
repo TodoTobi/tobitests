@@ -241,4 +241,20 @@ describe('useTobiState', () => {
     const orchCalls = fetchMock.mock.calls.filter(([u]) => String(u) === '/api/antigravity/orchestration');
     expect(orchCalls.length).toBe(1);
   });
+
+  it('transitions orchestration mode to single when setPrimaryAgent clears secondaryAgent', () => {
+    const { result } = renderHook(() => useTobiState());
+    act(() => {
+      result.current.setSecondaryAgent(null);
+    });
+    expect(result.current.orchestrationConfig.mode).toBe('single');
+    expect(result.current.orchestrationConfig.secondaryAgent).toBeNull();
+
+    const currentPrimary = result.current.orchestrationConfig.primaryAgent;
+    act(() => {
+      result.current.setPrimaryAgent(currentPrimary);
+    });
+    expect(result.current.orchestrationConfig.mode).toBe('single');
+    expect(result.current.orchestrationConfig.secondaryAgent).toBeNull();
+  });
 });
