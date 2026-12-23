@@ -16,7 +16,7 @@ vi.mock('node:child_process', async (importOriginal) => {
   };
 });
 
-import { resolveContained, tobiTestsBridgePlugin } from '../../vite.config';
+import { resolveContained, tobiTestsBridgePlugin, withFileLockSync } from '../../vite.config';
 
 type Middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => void;
 
@@ -325,5 +325,62 @@ describe('vite bridge security & API contract matrix', () => {
     const big = JSON.stringify({ project: 'demo', pad: 'x'.repeat(70000) });
     const res = await invoke(mw, 'POST', '/api/antigravity/scope', big);
     expect(res.status).toBe(413);
+  });
+
+  it('withFileLockSync clears stale lock files and always cleans up on error', () => {
+    const target = path.join(rootDir, 'web', 'public', 'data', 'locked.json');
+    const lockPath = `${target}.lock`;
+    fs.writeFileSync(lockPath, '', 'utf8');
+    const oldTime = new Date(Date.now() - 30_000);
+    fs.utimesSync(lockPath, oldTime, oldTime);
+
+    const value = withFileLockSync(target, () => {
+      expect(fs.existsSync(lockPath)).toBe(true);
+      return 42;
+    });
+    expect(value).toBe(42);
+    expect(fs.existsSync(lockPath)).toBe(false);
+
+    expect(() =>
+      withFileLockSync(target, () => {
+        throw new Error('boom');
+      }),
+    ).toThrow('boom');
+    expect(fs.existsSync(lockPath)).toBe(false);
+  });
+
+  it('starts the 1200ms telemetry interval only when an SSE client connects and clears it on close', () => {
+    vi.useFakeTimers();
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    try {
+      const mw = setupMiddleware(rootDir);
+      expect(setIntervalSpy).not.toHaveBeenCalled();
+
+      const req = Object.assign(new EventEmitter(), {
+        method: 'GET',
+        url: '/api/stream?project=tobitests',
+        destroy() {
+          return this;
+        },
+      }) as unknown as IncomingMessage;
+      const res = {
+        statusCode: 200,
+        setHeader() {},
+        writeHead() {},
+        write() {
+          return true;
+        },
+        end() {},
+      } as unknown as ServerResponse;
+
+      mw(req, res, () => {});
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+      req.emit('close');
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
