@@ -23,6 +23,7 @@ if _SCRIPTS_DIR not in sys.path:
 from tobitests_common import (  # noqa: E402
     atomic_write_json,
     matches_project_spec,
+    slugify,
     state_path,
 )
 
@@ -117,6 +118,8 @@ def watch(
             except Exception as e:
                 print(f"Warning: sync failed: {e}", file=sys.stderr)
             cycles += 1
+            if max_cycles is not None and cycles >= max_cycles:
+                break
             time.sleep(interval)
     except KeyboardInterrupt:
         return
@@ -131,7 +134,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     args = parser.parse_args(argv)
     repo_root = Path(args.repo).resolve() if args.repo else Path.cwd()
-    slug = args.project
+    slug = slugify(args.project, fallback="tobitests")
 
     target_state = state_path(repo_root, slug)
     if not target_state.exists():

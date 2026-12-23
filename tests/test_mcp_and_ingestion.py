@@ -458,3 +458,49 @@ def test_agent_digest_parity_between_cli_and_ingest(tmp_path):
     cli_digest.pop("generatedAt", None)
     ing_digest.pop("generatedAt", None)
     assert cli_digest == ing_digest
+
+
+def test_validate_evidence_paths_clears_step_and_liverun_media(tmp_path):
+    public_dir = tmp_path / "web" / "public"
+    valid_img = public_dir / "evidence" / "ok.png"
+    valid_img.parent.mkdir(parents=True, exist_ok=True)
+    valid_img.write_bytes(b"png")
+
+    state = {
+        "journeyMap": {"nodes": []},
+        "runs": [
+            {
+                "tests": [
+                    {
+                        "screenshot": "/evidence/ok.png",
+                        "videoUrl": "/evidence/missing.webm",
+                        "steps": [
+                            {"screenshot": "/evidence/ok.png"},
+                            {"screenshot": "/evidence/missing-step.png"},
+                            {"screenshot": "/../../escape.png"},
+                        ],
+                    }
+                ]
+            }
+        ],
+        "liveRun": {
+            "videoUrl": "/evidence/missing-live.webm",
+            "steps": [
+                {"screenshot": "/evidence/missing-live.png", "videoUrl": "/evidence/missing-live-step.webm"},
+                {"screenshot": "/evidence/ok.png"},
+            ],
+        },
+        "bugs": [],
+    }
+
+    ing.validate_evidence_paths(state, public_dir)
+    test_item = state["runs"][0]["tests"][0]
+    assert test_item["screenshot"] == "/evidence/ok.png"
+    assert test_item["videoUrl"] == ""
+    assert test_item["steps"][0]["screenshot"] == "/evidence/ok.png"
+    assert test_item["steps"][1]["screenshot"] == ""
+    assert test_item["steps"][2]["screenshot"] == ""
+    assert state["liveRun"]["videoUrl"] == ""
+    assert state["liveRun"]["steps"][0]["screenshot"] == ""
+    assert state["liveRun"]["steps"][0]["videoUrl"] == ""
+    assert state["liveRun"]["steps"][1]["screenshot"] == "/evidence/ok.png"

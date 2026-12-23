@@ -107,12 +107,15 @@ def test_detect_stack_and_routes_python_flask_vs_fastapi(tmp_path):
     flask_repo = tmp_path / "flask_repo"
     flask_repo.mkdir()
     (flask_repo / "app.py").write_text(
-        "from flask import Flask\napp = Flask(__name__)\n@app.route('/items')\ndef items(): pass\n",
+        "from flask import Flask\napp = Flask(__name__)\n@app.route('/items', methods=['GET', 'POST'])\ndef items(): pass\n",
         encoding="utf-8",
     )
-    stack_flask, _ = cli.detect_stack_and_routes(str(flask_repo), "http://localhost:5000", "backend")
+    stack_flask, flask_routes = cli.detect_stack_and_routes(str(flask_repo), "http://localhost:5000", "backend")
     assert "Flask" in stack_flask["framework"]
     assert "FastAPI" not in stack_flask["framework"]
+    flask_route_strings = [r["route"] for r in flask_routes]
+    assert "GET /items" in flask_route_strings
+    assert "POST /items" in flask_route_strings
 
     fastapi_repo = tmp_path / "fastapi_repo"
     fastapi_repo.mkdir()
@@ -152,3 +155,56 @@ def test_run_deep_audit_has_no_hardcoded_passwords_and_supports_dry_run(tmp_path
     assert "visited_routes" in data
     assert "console_errors" in data
     assert "network_failures" in data
+    assert data["page_errors"] == []
+
+
+def test_resolve_fastest_url_defaults_https_to_443(monkeypatch):
+    seen_ports = []
+
+    class DummySocket:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def settimeout(self, _t):
+            pass
+
+        def connect(self, addr):
+            seen_ports.append(addr[1])
+            raise OSError("refused")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cli.socket, "socket", DummySocket)
+    result = cli.resolve_fastest_url("https://localhost/api/health")
+    assert result == "https://localhost/api/health"
+    assert seen_ports and all(p == 443 for p in seen_ports)
+
+
+def test_build_journey_graph_marks_patch_routes_as_api():
+    nodes, _ = cli.build_journey_graph(
+        [
+            {"id": "home", "route": "/", "title": "Home", "category": "auth"},
+            {"id": "patch-item", "route": "PATCH /items/:id", "title": "Patch Item", "category": "workspace"},
+        ],
+        "Demo",
+    )
+    patch_node = next(n for n in nodes if n["id"] == "patch-item")
+    assert patch_node["category"] == "API"
+    assert patch_node["screenshot"] == "API_NODE"
+
+
+def test_run_deep_audit_slugifies_project(tmp_path):
+    exit_code = run_deep_audit.main([
+        "--project", "../evil",
+        "--url", "http://127.0.0.1:5180",
+        "--dry-run",
+        "--repo-root", str(tmp_path),
+    ])
+    assert exit_code == 0
+    telemetry_path = tmp_path / "workspaces" / "evil" / "deep-audit-telemetry.json"
+    assert telemetry_path.exists()
+    assert not (tmp_path.parent / "evil").exists()
+    data = json.loads(telemetry_path.read_text(encoding="utf-8"))
+    assert data["project"] == "evil"
+    assert data["page_errors"] == []

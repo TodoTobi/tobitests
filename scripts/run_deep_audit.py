@@ -20,7 +20,7 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from tobitests_common import atomic_write_json  # noqa: E402
+from tobitests_common import atomic_write_json, slugify  # noqa: E402
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -108,7 +108,7 @@ async def execute_deep_audit(
 
             # Recorrer rutas del PRD
             for r in routes_to_visit:
-                if r == "/" or r.startswith(("GET ", "POST ", "PUT ", "DELETE ")):
+                if r == "/" or r.startswith(("GET ", "POST ", "PUT ", "DELETE ", "PATCH ")):
                     continue
                 full_url = urllib.parse.urljoin(target_url, r)
                 try:
@@ -159,14 +159,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     _parent = Path(__file__).resolve().parent.parent
     _default_root = _parent if (_parent / "playwright.config.ts").is_file() else Path.cwd().resolve()
     repo_root = Path(args.repo_root).resolve() if args.repo_root else _default_root
-    workspace_dir = repo_root / "workspaces" / args.project
+    project_slug = slugify(args.project, fallback="tobitests")
+    workspace_dir = repo_root / "workspaces" / project_slug
     workspace_dir.mkdir(parents=True, exist_ok=True)
     telemetry_path = workspace_dir / "deep-audit-telemetry.json"
 
     # Determinar URL objetivo
     target_url = args.url
     if not target_url:
-        state_file = repo_root / "web" / "public" / "data" / f"{args.project}-state.json"
+        state_file = repo_root / "web" / "public" / "data" / f"{project_slug}-state.json"
         if state_file.exists():
             try:
                 state_data = json.loads(state_file.read_text(encoding="utf-8"))
@@ -213,11 +214,12 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.dry_run:
         telemetry = {
-            "project": args.project,
+            "project": project_slug,
             "target_url": target_url,
             "visited_routes": routes_to_visit,
             "console_errors": [],
             "network_failures": [],
+            "page_errors": [],
             "dry_run": True,
         }
         atomic_write_json(telemetry_path, telemetry)
@@ -225,7 +227,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     results = asyncio.run(
         execute_deep_audit(
-            project=args.project,
+            project=project_slug,
             target_url=target_url,
             timeout_ms=args.timeout,
             repo_root=repo_root,

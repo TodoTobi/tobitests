@@ -85,7 +85,7 @@ def resolve_fastest_url(url_str: str) -> str:
     try:
         parsed = urllib.parse.urlparse(url_str)
         if parsed.hostname == "localhost":
-            port = parsed.port or 80
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
             chosen_host: Optional[str] = None
 
             s4 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -336,6 +336,10 @@ def detect_stack_and_routes(
         r"""@(?:app|router|api_router)\.(get|post|put|patch|delete)\s*\(\s*["'](/[a-zA-Z0-9_\-/:\{\}]*)["']""",
         re.IGNORECASE,
     )
+    flask_route_regex = re.compile(
+        r"""@(?:app|bp|blueprint)\.route\s*\(\s*["'](/[a-zA-Z0-9_\-/<>:\*]*)["'](?:\s*,\s*methods\s*=\s*[\[\(]([^\]\)]+)[\]\)])?""",
+        re.IGNORECASE,
+    )
     ignore_dirs = {"node_modules", ".git", "dist", "build", ".next", "coverage", "test-results", "playwright-report", "__pycache__", ".venv", "venv"}
 
     scanned_files = 0
@@ -391,6 +395,16 @@ def detect_stack_and_routes(
                     pair = (method.upper(), ep)
                     if len(ep) <= 48 and pair not in api_route_set:
                         api_route_set.append(pair)
+
+                for endpoint, raw_methods in flask_route_regex.findall(content):
+                    ep = endpoint.strip()
+                    if len(ep) > 48:
+                        continue
+                    methods = re.findall(r"""["']([A-Za-z]+)["']""", raw_methods) if raw_methods else ["GET"]
+                    for method in methods:
+                        pair = (method.upper(), ep)
+                        if pair not in api_route_set:
+                            api_route_set.append(pair)
             except Exception:
                 pass
         if scanned_files > 250:
@@ -537,7 +551,7 @@ def build_journey_graph(routes: List[Dict[str, str]], project_name: str) -> Tupl
     for i, r in enumerate(routes):
         col = 0 if i == 0 else min(1 + (i - 1) // 3, 3)
         row = 1 if i == 0 else (i - 1) % 3
-        is_api = r.get("category") == "API" or "/api/" in r.get("route", "") or r.get("route", "").startswith(("GET ", "POST ", "PUT ", "DELETE "))
+        is_api = r.get("category") == "API" or "/api/" in r.get("route", "") or r.get("route", "").startswith(("GET ", "POST ", "PUT ", "DELETE ", "PATCH "))
         nodes.append(
             {
                 "id": r["id"],

@@ -1703,6 +1703,26 @@ def validate_evidence_paths(state: Dict[str, Any], public_dir: Path) -> None:
             vid = test.get("videoUrl")
             if vid and not _is_valid_asset(vid):
                 test["videoUrl"] = ""
+            for step in test.get("steps", []):
+                if isinstance(step, dict):
+                    s_scr = step.get("screenshot")
+                    if s_scr and not _is_valid_asset(s_scr):
+                        step["screenshot"] = ""
+
+    # 2b. Validate liveRun media
+    live_run = state.get("liveRun")
+    if isinstance(live_run, dict):
+        lv_vid = live_run.get("videoUrl")
+        if lv_vid and not _is_valid_asset(lv_vid):
+            live_run["videoUrl"] = ""
+        for step in live_run.get("steps", []):
+            if isinstance(step, dict):
+                s_scr = step.get("screenshot")
+                if s_scr and not _is_valid_asset(s_scr):
+                    step["screenshot"] = ""
+                s_vid = step.get("videoUrl")
+                if s_vid and not _is_valid_asset(s_vid):
+                    step["videoUrl"] = ""
 
     # 3. Validate bugs
     for bug in state.get("bugs", []):

@@ -165,3 +165,19 @@ def test_opencode_json_scripts():
     assert scripts.get("dev:all") == "npm run dev --prefix web"
     assert "init" not in scripts.get("audit:init", "").split()
     assert "--watch" in scripts.get("sync:watch", "")
+
+
+def test_sync_main_slugifies_project(tmp_path, capsys):
+    code = sync_specs.main(["--project", "../evil", "--repo", str(tmp_path)])
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "evil-state.json" in err
+    assert "../evil" not in err
+
+
+def test_watch_skips_trailing_sleep_on_last_cycle(tmp_path, monkeypatch):
+    _make_dummy_state(tmp_path, "tobitests", specs=[])
+    sleeps = []
+    monkeypatch.setattr(sync_specs.time, "sleep", lambda s: sleeps.append(s))
+    sync_specs.watch(tmp_path, "tobitests", interval=5.0, max_cycles=1)
+    assert sleeps == []
